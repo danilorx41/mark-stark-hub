@@ -21,6 +21,9 @@ class Item {
     static final String SYS_3DS = "3DS";
     static final String SYS_PC = "PC";
     static final String SYS_GAME = "JOGO";
+    // The other universal-catalog systems (Catalog.java): PS1, NDS,
+    // GBA, GBC, GB, SNES, NES, N64, GC, WII, MD, 32X, SMS, SATURN, DC.
+    // The stored id is the catalog id; the display name comes from it.
 
     // PC game launchers (GameHub and variants).
     static final String LAUNCHER_AUTO = "auto";
@@ -36,7 +39,7 @@ class Item {
     String activity = "";     // explicit activity (apps)
     String intentUri = "";    // serialized intent (imported shortcut)
     String uri = "";          // file URI (ROM / .steam file)
-    String system = SYS_APP;  // APP, ATALHO, PSP, PS2, 3DS, PC, JOGO
+    String system = SYS_APP;  // APP, ATALHO, a catalog system, PC, JOGO
     String emulatorPkg = "";  // emulator chosen for this game (ROM)
     String steamAppId = "";   // PC game: Steam AppID (text, may be empty)
     String localGameId = "";  // PC game: local/Epic/GOG ID in GameHub

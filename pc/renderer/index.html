@@ -102,8 +102,8 @@
     background: radial-gradient(circle at 35% 32%, #3a3d46, #17181c 72%);
     color: #fff; font-size: 21px; box-shadow: 0 10px 26px rgba(0,0,0,.6); }
   #ball:hover { border-color: #7c8292; }
-  .menu { position: fixed; z-index: 50; min-width: 252px; background: #1d1e23;
-    border: 1px solid #383b44; border-radius: 14px; padding: 7px;
+  .menu { position: fixed; z-index: 50; min-width: 252px; max-height: 88vh; overflow-y: auto;
+    background: #1d1e23; border: 1px solid #383b44; border-radius: 14px; padding: 7px;
     box-shadow: 0 20px 50px rgba(0,0,0,.65); }
   .menu h4 { padding: 9px 12px 7px; font-size: 13px; color: #9aa0ad; font-weight: 600;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
@@ -126,6 +126,15 @@
     border-radius: 9px; cursor: pointer; }
   #modalbody label.row:hover { background: #26272e; }
   #modalbody .muted { color: #8b909c; font-size: 13.5px; }
+  #modalbody .sysrow { display: flex; gap: 8px; align-items: center; padding: 8px;
+    border-radius: 9px; }
+  #modalbody .sysrow:hover { background: #26272e; }
+  #modalbody .sysinfo { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #modalbody .sysrow .btn { padding: 7px 12px; font-size: 13.5px; }
+  #modalbody .ambrow { display: flex; flex-direction: column; gap: 7px; padding: 10px 8px;
+    border: 1px solid #33353d; border-radius: 11px; margin-bottom: 9px; }
+  #modalbody select { background: #141519; border: 1px solid #383b44; border-radius: 10px;
+    color: #fff; padding: 10px 12px; font-size: 15px; outline: none; width: 100%; }
   #modalfoot { padding: 14px 22px 18px; display: flex; gap: 10px; justify-content: flex-end; }
   .btn { border: 1px solid #454954; background: #26272e; color: #fff; border-radius: 10px;
     padding: 10px 18px; font-size: 15px; cursor: pointer; }
@@ -159,7 +168,8 @@
       <div id="grid"></div>
       <div id="empty" style="display:none">
         Nenhum jogo aqui ainda, senhor Stark.<br>
-        Toque na bolinha no canto e adicione jogos da Steam, um .exe ou uma pasta de ROMs.
+        Toque na bolinha no canto e adicione jogos da Steam, um .exe ou uma pasta de ROMs<br>
+        (PSP, PS2, PS3, 3DS, SNES, Mega Drive e vários outros sistemas).
       </div>
     </div>
   </div>
@@ -171,6 +181,8 @@
     <div id="modalfoot"></div>
   </div></div>
   <div id="toast"></div>
+
+  <script src="../catalog.js"></script>
 
   <script src="app.js"></script>
 </body>

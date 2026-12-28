@@ -10,7 +10,10 @@ contextBridge.exposeInMainWorld('mark', {
   launch: (id) => ipcRenderer.invoke('item:launch', id),
   detectSteam: () => ipcRenderer.invoke('steam:detect'),
   addSteam: (games) => ipcRenderer.invoke('steam:add', games),
-  addEmulator: (system) => ipcRenderer.invoke('emu:add', system),
-  removeEmulator: (system) => ipcRenderer.invoke('emu:remove', system),
-  addRomFolder: (system, emulatorPath) => ipcRenderer.invoke('rom:addFolder', system, emulatorPath)
+  chooseEmulator: (systemId) => ipcRenderer.invoke('emu:choose', systemId),
+  removeEmulator: (systemId, system) => ipcRenderer.invoke('emu:remove', systemId, system),
+  scanRomFolder: () => ipcRenderer.invoke('rom:scanFolder'),
+  commitRoms: (entries, choices) => ipcRenderer.invoke('rom:commit', entries, choices),
+  setRomSystem: (id, systemId) => ipcRenderer.invoke('rom:setSystem', id, systemId),
+  fetchCovers: (ids) => ipcRenderer.invoke('cover:fetchLibretro', ids)
 });

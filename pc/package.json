@@ -6,9 +6,12 @@
     "files": [
       "main.js",
       "preload.js",
+      "detect.js",
+      "catalog.js",
       "renderer/**",
       "assets/splash_art.jpg",
-      "package.json"
+      "package.json",
+      "assets/icon.png"
     ],
     "portable": {
       "artifactName": "M.A.R.K.exe"
@@ -43,5 +46,5 @@
     "pack": "electron-builder --win dir --x64",
     "start": "electron ."
   },
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

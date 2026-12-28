@@ -1,4 +1,4 @@
-# Binários e releases (ficam fora do repositório)
+# Binaries and releases (kept out of the repository)
 *.apk
 *.aab
 *.exe
@@ -6,7 +6,7 @@
 *.dmg
 *.AppImage
 
-# Chaves de assinatura e segredos — NUNCA commitar
+# Signing keys and secrets — NEVER commit
 *.keystore
 *.jks
 *.p12
@@ -25,7 +25,7 @@ pc/node_modules/
 pc/dist/
 pc/M.A.R.K-dados/
 
-# Sistema e editores
+# System and editors
 .DS_Store
 Thumbs.db
 .idea/

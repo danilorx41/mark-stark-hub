@@ -1,7 +1,9 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
+const CATALOG = window.MARK_CATALOG || [];
+const catalogById = (id) => CATALOG.find(s => s.id === id) || null;
 let store = { items: [], emulators: [] };
-let filter = 'all'; // all | fav | recent | steam | exe | rom
+let filter = 'all'; // all | fav | recent | steam | exe | rom | sys:<id> | syslabel:<name>
 let query = '';
 
 /* ---------------- splash ---------------- */
@@ -33,10 +35,17 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+function systemLabel(item) {
+  const sys = catalogById(item.systemId);
+  return sys ? sys.short : (item.system || 'Emulador');
+}
 function typeLabel(item) {
   if (item.type === 'steam') return 'Steam';
-  if (item.type === 'rom') return item.system || 'Emulador';
+  if (item.type === 'rom') return systemLabel(item);
   return 'PC';
+}
+function emulatorEntry(systemId) {
+  return store.emulators.find(e => e.systemId === systemId) || null;
 }
 function closeMenus() { document.querySelectorAll('.menu').forEach(m => m.remove()); }
 document.addEventListener('click', (e) => {
@@ -92,12 +101,49 @@ $('#modalback').addEventListener('click', (e) => {
 });
 
 /* ---------------- grid ---------------- */
+/* Filters built from what exists in the library:
+ * one per system present, plus the usual ones. */
+function buildFilters() {
+  const filters = [['all', 'Todos'], ['fav', 'Favoritos'], ['recent', 'Recentes']];
+  if (store.items.some(i => i.type === 'steam')) filters.push(['steam', 'Steam']);
+  if (store.items.some(i => i.type === 'exe')) filters.push(['exe', 'PC (.exe)']);
+  const roms = store.items.filter(i => i.type === 'rom');
+  if (roms.length) filters.push(['rom', 'Emuladores']);
+  const present = new Map(); // valor -> {label, order}
+  for (const item of roms) {
+    if (item.systemId && catalogById(item.systemId)) {
+      present.set('sys:' + item.systemId, {
+        label: catalogById(item.systemId).short,
+        order: CATALOG.findIndex(s => s.id === item.systemId)
+      });
+    } else {
+      present.set('syslabel:' + systemLabel(item),
+        { label: systemLabel(item), order: 1000 });
+    }
+  }
+  [...present.entries()]
+    .sort((a, b) => a[1].order - b[1].order || a[1].label.localeCompare(b[1].label))
+    .forEach(([value, info]) => {
+      const count = roms.filter(i => filterValueOf(i) === value).length;
+      filters.push([value, info.label + ' (' + count + ')']);
+    });
+  return filters;
+}
+function filterValueOf(item) {
+  return item.systemId && catalogById(item.systemId)
+    ? 'sys:' + item.systemId
+    : 'syslabel:' + systemLabel(item);
+}
+
 function visibleItems() {
   let items = [...store.items];
   if (filter === 'fav') items = items.filter(i => i.favorite);
   else if (filter === 'recent') items = items.filter(i => i.lastPlayed > 0)
     .sort((a, b) => b.lastPlayed - a.lastPlayed);
   else if (['steam', 'exe', 'rom'].includes(filter)) items = items.filter(i => i.type === filter);
+  else if (filter.startsWith('sys:') || filter.startsWith('syslabel:')) {
+    items = items.filter(i => i.type === 'rom' && filterValueOf(i) === filter);
+  }
   if (filter !== 'recent') {
     items.sort((a, b) =>
       (b.favorite - a.favorite) || a.name.localeCompare(b.name, 'pt-BR'));
@@ -112,10 +158,7 @@ function visibleItems() {
 function coverHtml(item) {
   if (item.cover) {
     const isIcon = item.cover.startsWith('data:') && item.type === 'exe' && item.cover === item.originalCover;
-    const fallback = item.type === 'steam'
-      ? ` onerror="this.onerror=null;this.src='https://cdn.cloudflare.steamstatic.com/steam/apps/${item.steamAppId}/header.jpg'"`
-      : '';
-    return `<img class="${isIcon ? 'icon' : ''}" src="${esc(item.cover)}" alt=""${fallback}>`;
+    return `<img class="${isIcon ? 'icon' : ''}" src="${esc(item.cover)}" alt="">`;
   }
   return `<div class="initial">${esc((item.name || '?').trim().charAt(0).toUpperCase())}</div>`;
 }
@@ -135,10 +178,24 @@ function render() {
     </div>`).join('');
   grid.querySelectorAll('.card').forEach(card => {
     const id = card.dataset.id;
+    const item = store.items.find(i => i.id === id);
     card.addEventListener('click', () => launch(id));
     card.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       itemMenu(id, e.clientX, e.clientY);
+    });
+    const img = card.querySelector('img');
+    if (img) img.addEventListener('error', () => {
+      if (item && item.type === 'steam' && !img.dataset.fallback) {
+        img.dataset.fallback = '1';
+        img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' +
+          item.steamAppId + '/header.jpg';
+        return;
+      }
+      const div = document.createElement('div');
+      div.className = 'initial';
+      div.textContent = (item && item.name || '?').trim().charAt(0).toUpperCase();
+      img.replaceWith(div);
     });
   });
 }
@@ -148,19 +205,41 @@ async function refresh() {
   render();
 }
 
+async function fetchCovers(ids, announce) {
+  try {
+    const res = await window.mark.fetchCovers(ids || []);
+    if (res && res.checked) await refresh();
+    if (announce && res && res.found) toast('Capas achadas: ' + res.found + '.');
+    return res;
+  } catch (e) { return null; }
+}
+
 async function launch(id) {
   const item = store.items.find(i => i.id === id);
   toast('Abrindo ' + (item ? item.name : 'jogo') + '...');
   const res = await window.mark.launch(id);
-  if (!res.ok) toast('Não consegui abrir: ' + res.error);
-  else refresh();
+  if (res.ok) { refresh(); return; }
+  if (res.needsEmulator) {
+    const sys = catalogById(res.needsEmulator);
+    modal('Emulador de ' + (sys ? sys.short : 'emulador'),
+      esc(res.error) + '<br><span class="muted">Escolha o .exe do emulador uma vez; ' +
+      'depois todos os jogos de ' + esc(sys ? sys.short : 'esse sistema') +
+      ' abrem direto nele. O M.A.R.K não baixa emulador, ROM nem BIOS.</span>',
+      [{ label: 'Agora não' },
+       { label: 'Escolher .exe', primary: true, onClick: async () => {
+           const entry = await window.mark.chooseEmulator(res.needsEmulator);
+           if (entry) { await refresh(); launch(id); }
+         } }]);
+    return;
+  }
+  toast('Não consegui abrir: ' + res.error);
 }
 
 /* ---------------- game menu ---------------- */
 function itemMenu(id, x, y) {
   const item = store.items.find(i => i.id === id);
   if (!item) return;
-  showMenu(x, y, item.name, [
+  const entries = [
     ['Abrir', () => launch(id)],
     [item.favorite ? '★ Remover dos favoritos' : '☆ Favoritar', async () => {
       await window.mark.updateItem(id, { favorite: !item.favorite });
@@ -174,7 +253,30 @@ function itemMenu(id, x, y) {
              const name = $('#rename').value.trim();
              if (name) { await window.mark.updateItem(id, { name }); refresh(); }
            } }]);
-    }],
+    }]
+  ];
+  if (item.type === 'rom') {
+    entries.push(['Sistema: ' + systemLabel(item) + ' (corrigir)', () => {
+      showMenu(x, y, 'Qual é o sistema?', CATALOG.map(sys => [
+        (item.systemId === sys.id ? '✓ ' : '') + sys.short + ' — ' + sys.name,
+        async () => {
+          if (item.systemId === sys.id) return;
+          await window.mark.setRomSystem(id, sys.id);
+          await refresh();
+          toast('Agora é ' + sys.short + '. Buscando a capa...');
+          fetchCovers([id], true);
+        }
+      ]));
+    }]);
+    if (item.systemId) {
+      entries.push(['Buscar capa (Libretro)', async () => {
+        toast('Buscando capa...');
+        const res = await fetchCovers([id], false);
+        toast(res && res.found ? 'Capa atualizada.' : 'Não achei capa para esse nome.');
+      }]);
+    }
+  }
+  entries.push(
     ['Trocar capa', async () => {
       const updated = await window.mark.changeCover(id);
       if (updated) refresh();
@@ -191,19 +293,18 @@ function itemMenu(id, x, y) {
              await window.mark.removeItem(id); refresh();
            } }]);
     }, 'danger']
-  ]);
+  );
+  showMenu(x, y, item.name, entries);
 }
 
-/* ---------------- floating ball ---------------- */
-const FILTERS = [
-  ['all', 'Todos'], ['fav', 'Favoritos'], ['recent', 'Recentes'],
-  ['steam', 'Steam'], ['exe', 'PC (.exe)'], ['rom', 'Emuladores']
-];
+/* ---------------- bolinha ---------------- */
 $('#ball').addEventListener('click', (e) => {
   e.stopPropagation();
   const r = $('#ball').getBoundingClientRect();
-  const filterLabel = (FILTERS.find(f => f[0] === filter) || FILTERS[0])[1];
-  showMenu(r.right - 262, r.top - 430, 'M.A.R.K', [
+  const filters = buildFilters();
+  if (!filters.some(f => f[0] === filter)) filter = 'all';
+  const filterLabel = (filters.find(f => f[0] === filter) || filters[0])[1];
+  const entries = [
     ['Buscar', () => {
       const bar = $('#topbar');
       bar.classList.toggle('open');
@@ -211,8 +312,8 @@ $('#ball').addEventListener('click', (e) => {
       else { query = ''; $('#search').value = ''; render(); }
     }],
     ['Mostrar: ' + filterLabel, () => {
-      showMenu(r.right - 262, r.top - 330, 'Mostrar',
-        FILTERS.map(([value, label]) => [
+      showMenu(r.right - 262, r.top - 430, 'Mostrar',
+        filters.map(([value, label]) => [
           (filter === value ? '✓ ' : '') + label,
           () => { filter = value; render(); }
         ]));
@@ -222,18 +323,27 @@ $('#ball').addEventListener('click', (e) => {
       const item = await window.mark.addExe();
       if (item) { await refresh(); toast('"' + item.name + '" entrou no Hub, senhor Stark.'); }
     }],
-    ['Pasta de ROMs (emulador)', romFlow],
-    ['Emuladores', emulatorsFlow],
-    ['Restaurar capas originais', async () => {
-      for (const item of store.items) {
-        if (item.cover !== (item.originalCover || null)) {
-          await window.mark.updateItem(item.id, { cover: item.originalCover || null });
-        }
+    ['Pasta de ROMs', romFlow],
+    ['Emuladores', emulatorsFlow]
+  ];
+  if (store.items.some(i => i.type === 'rom' && i.systemId && !i.originalCover)) {
+    entries.push(['Buscar capas que faltam', async () => {
+      toast('Buscando capas no Libretro...');
+      const res = await fetchCovers([], false);
+      toast(res && res.found ? 'Capas achadas: ' + res.found + '.'
+        : 'Nenhuma capa nova achada (confira a internet).');
+    }]);
+  }
+  entries.push(['Restaurar capas originais', async () => {
+    for (const item of store.items) {
+      if (item.cover !== (item.originalCover || null)) {
+        await window.mark.updateItem(item.id, { cover: item.originalCover || null });
       }
-      refresh();
-      toast('Capas originais restauradas.');
-    }]
-  ]);
+    }
+    refresh();
+    toast('Capas originais restauradas.');
+  }]);
+  showMenu(r.right - 262, r.top - 430, 'M.A.R.K', entries);
 });
 $('#search').addEventListener('input', (e) => { query = e.target.value; render(); });
 
@@ -267,67 +377,151 @@ async function addSteamFlow() {
        } }]);
 }
 
-/* ---------------- emulators / ROMs ---------------- */
+/* ---------------- emulators ---------------- */
 function emulatorsFlow() {
-  const list = store.emulators.length
-    ? store.emulators.map(e =>
-        `<label class="row" style="justify-content:space-between">
-           <span><b>${esc(e.system)}</b><br><span class="muted">${esc(e.exe)}</span></span>
-           <button class="btn" data-remove="${esc(e.system)}">Remover</button>
-         </label>`).join('')
-    : '<div class="muted">Nenhum emulador cadastrado ainda.</div>';
+  const rows = CATALOG.map(sys => {
+    const entry = emulatorEntry(sys.id);
+    const games = store.items.filter(i => i.type === 'rom' && i.systemId === sys.id).length;
+    return `<div class="sysrow">
+      <span class="sysinfo"><b>${esc(sys.short)}</b>
+        <span class="muted">sugerido: ${esc(sys.emulator)}${games ? ' · ' + games + ' jogo(s)' : ''}</span><br>
+        <span class="muted">${entry ? esc(entry.exe) : 'emulador não escolhido'}</span></span>
+      <button class="btn" data-choose="${sys.id}">${entry ? 'Trocar' : 'Escolher'}</button>
+      ${entry ? `<button class="btn" data-remove="${sys.id}">Remover</button>` : ''}
+    </div>`;
+  }).join('');
+  const legacy = store.emulators.filter(e => !e.systemId);
+  const legacyRows = legacy.length
+    ? '<div class="muted" style="margin:12px 0 4px">De versões anteriores:</div>' +
+      legacy.map(e => `<div class="sysrow">
+        <span class="sysinfo"><b>${esc(e.system)}</b><br><span class="muted">${esc(e.exe)}</span></span>
+        <button class="btn" data-remove-legacy="${esc(e.system)}">Remover</button>
+      </div>`).join('')
+    : '';
   modal('Emuladores',
-    `${list}
-     <div style="margin-top:14px">
-       <input type="text" id="emusystem" placeholder="Sistema (ex.: PS2, PSP, 3DS, Switch...)">
-       <div class="muted" style="margin-top:6px">Escreva o sistema e toque em "Escolher emulador" para apontar o .exe dele (PCSX2, PPSSPP, Azahar...).</div>
-     </div>`,
-    [{ label: 'Fechar' },
-     { label: 'Escolher emulador', primary: true, onClick: async () => {
-         const system = $('#emusystem').value.trim();
-         if (!system) { toast('Escreva o sistema primeiro (ex.: PS2).'); return true; }
-         const entry = await window.mark.addEmulator(system);
-         if (entry) { await refresh(); toast('Emulador de ' + entry.system + ' cadastrado.'); }
-       } }]);
+    `<div class="muted" style="margin-bottom:8px">Um emulador por sistema, escolhido uma vez. ` +
+    `Na primeira abertura de um jogo sem emulador, o M.A.R.K pede o .exe.</div>${rows}${legacyRows}`,
+    [{ label: 'Fechar', primary: true }]);
+  document.querySelectorAll('[data-choose]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const entry = await window.mark.chooseEmulator(btn.dataset.choose);
+      if (entry) {
+        await refresh();
+        toast('Emulador de ' + entry.system + ' cadastrado.');
+        emulatorsFlow();
+      }
+    });
+  });
   document.querySelectorAll('[data-remove]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await window.mark.removeEmulator(btn.dataset.remove);
+      await window.mark.removeEmulator(btn.dataset.remove, null);
+      await refresh();
+      emulatorsFlow();
+    });
+  });
+  document.querySelectorAll('[data-remove-legacy]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await window.mark.removeEmulator(null, btn.dataset.removeLegacy);
       await refresh();
       emulatorsFlow();
     });
   });
 }
 
+/* ---------------- ROM folder ---------------- */
+
 async function romFlow() {
-  if (!store.emulators.length) {
-    modal('Pasta de ROMs',
-      'Primeiro cadastre um emulador (bolinha → Emuladores), senhor Stark.<br>' +
-      '<span class="muted">Depois é só apontar a pasta das ROMs que elas entram na grade e abrem direto no emulador.</span>',
+  toast('Escolha a pasta das ROMs...');
+  const scan = await window.mark.scanRomFolder();
+  if (!scan) return;
+  if (scan.error) {
+    modal('Pasta de ROMs', 'Não consegui ler a pasta: ' + esc(scan.error),
       [{ label: 'Entendi', primary: true }]);
     return;
   }
-  const rows = store.emulators.map((e, idx) => `
-    <label class="row">
-      <input type="radio" name="emu" data-idx="${idx}" ${idx === 0 ? 'checked' : ''}>
-      <span><b>${esc(e.system)}</b> <span class="muted">${esc(e.exe.split(/[\\/]/).pop())}</span></span>
-    </label>`).join('');
+  const entries = scan.entries || [];
+  if (!entries.length) {
+    modal('Pasta de ROMs',
+      'Nenhum jogo reconhecido nessa pasta, senhor Stark.<br>' +
+      '<span class="muted">Ele procura nas subpastas também e reconhece os sistemas pelo ' +
+      'arquivo e pelo nome da pasta (PS2, SNES, PSP...). BIOS não entra na grade.</span>',
+      [{ label: 'Entendi', primary: true }]);
+    return;
+  }
+  const fresh = entries.filter(e => !e.already);
+  const alreadyCount = entries.length - fresh.length;
+  if (!fresh.length) {
+    modal('Pasta de ROMs',
+      'Os ' + alreadyCount + ' jogo(s) dessa pasta já estão no Hub.',
+      [{ label: 'Entendi', primary: true }]);
+    return;
+  }
+  const decided = fresh.filter(e => e.systemId);
+  const ambiguous = fresh.filter(e => !e.systemId);
+  const counts = new Map();
+  decided.forEach(e => counts.set(e.systemId, (counts.get(e.systemId) || 0) + 1));
+  const summary = [...counts.entries()]
+    .sort((a, b) => CATALOG.findIndex(s => s.id === a[0]) - CATALOG.findIndex(s => s.id === b[0]))
+    .map(([id, n]) => {
+      const sys = catalogById(id);
+      const needs = emulatorEntry(id) ? '' :
+        ' <span class="muted">(emulador sugerido: ' + esc(sys.emulator) + ')</span>';
+      return `<div><b>${esc(sys.short)}</b>: ${n} jogo(s)${needs}</div>`;
+    }).join('');
+
+  const groups = new Map(); // ext -> entries
+  ambiguous.forEach(e => {
+    if (!groups.has(e.ext)) groups.set(e.ext, []);
+    groups.get(e.ext).push(e);
+  });
+  const ambiguousHtml = [...groups.entries()].map(([ext, list]) => {
+    const candidates = [...new Set(list.flatMap(e => e.candidates))];
+    const examples = list.slice(0, 3).map(e => e.name).join(', ') +
+      (list.length > 3 ? '...' : '');
+    const options = ['<option value="">Escolher o sistema...</option>']
+      .concat(candidates.map(id => {
+        const sys = catalogById(id);
+        return `<option value="${id}">${esc(sys.short)} — ${esc(sys.name)}</option>`;
+      }))
+      .concat(['<option value="skip">Pular estes</option>']).join('');
+    return `<div class="ambrow">
+      <div><b>.${esc(ext)}</b> — ${list.length} jogo(s)
+        <span class="muted">(${esc(examples)})</span><br>
+        <span class="muted">Essa extensão serve para vários sistemas e a pasta não diz qual é.</span></div>
+      <select data-amb="${esc(ext)}">${options}</select>
+    </div>`;
+  }).join('');
+
   modal('Pasta de ROMs',
-    `<div class="muted" style="margin-bottom:8px">De qual sistema é a pasta?</div>${rows}`,
+    `<div class="muted" style="margin-bottom:8px">${esc(scan.folder)}</div>` +
+    (summary || '') +
+    (alreadyCount ? `<div class="muted">${alreadyCount} já estava(m) no Hub.</div>` : '') +
+    (ambiguousHtml ? '<div style="margin-top:12px">' + ambiguousHtml + '</div>' : '') +
+    '<div class="muted" style="margin-top:12px">As capas vêm do Libretro. ' +
+    'Se algum sistema sair errado, corrija no botão direito do jogo.</div>',
     [{ label: 'Cancelar' },
-     { label: 'Escolher pasta', primary: true, onClick: async () => {
-         const sel = document.querySelector('#modalbody input[name=emu]:checked');
-         if (!sel) return;
-         const emu = store.emulators[Number(sel.dataset.idx)];
-         const res = await window.mark.addRomFolder(emu.system, emu.exe);
-         if (res && res.added > 0) {
-           await refresh();
-           toast(res.added + ' ROM(s) de ' + emu.system + ' entraram no Hub.');
-         } else if (res && res.error) {
-           toast('Não consegui ler a pasta: ' + res.error);
-         } else if (res) {
-           toast('Nenhuma ROM nova nessa pasta.');
+     { label: 'Adicionar', primary: true, onClick: async () => {
+         const choices = {};
+         document.querySelectorAll('[data-amb]').forEach(sel => {
+           if (sel.value && sel.value !== 'skip') choices[sel.dataset.amb] = sel.value;
+         });
+         const res = await window.mark.commitRoms(fresh, choices);
+         await refresh();
+         let msg = res.added.length + ' jogo(s) entraram no Hub.';
+         if (res.skippedAmbiguous) {
+           msg += ' ' + res.skippedAmbiguous + ' ficaram de fora (sem sistema escolhido).';
          }
+         toast(msg);
+         if (res.added.length) fetchCovers(res.added.map(i => i.id), true);
        } }]);
 }
 
-refresh();
+/* ---------------- startup ---------------- */
+(async () => {
+  await refresh();
+  // Covers still missing (without repeating ones already searched).
+  const missing = store.items
+    .filter(i => i.type === 'rom' && i.systemId && !i.originalCover && !i.coverChecked)
+    .map(i => i.id);
+  if (missing.length) fetchCovers(missing, false);
+})();

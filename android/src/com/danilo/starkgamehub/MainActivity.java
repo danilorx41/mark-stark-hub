@@ -81,9 +81,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * M.A.R.K v15 — personal game library, portrait and landscape.
+ * M.A.R.K v16 — personal game library, portrait and landscape.
  * Only the games on screen and a small menu ball in the corner. Installed
- * apps, shortcuts, emulator games (PSP/PS2/3DS) and GameHub PC games
+ * apps, shortcuts, emulator games (universal catalog in Catalog.java:
+ * PSP/PS2/PS1/3DS/NDS/GBA/GBC/GB/SNES/NES/N64/GameCube/Wii/Mega
+ * Drive/32X/Master System/Saturn/Dreamcast) and GameHub PC games
  * (official/Lite/GameNative). A GameHub game is added by name only and
  * really opens: in the official app, the automatic opening (M.A.R.K's own
  * accessibility service) goes to the home screen and taps the shortcut
@@ -121,6 +123,9 @@ public class MainActivity extends Activity {
     private static final String MODE_GAMEPATH = "gamePath"; // VIEW + GamePath extra
     private static final String MODE_PPSSPP = "ppsspp";     // VIEW + PPSSPP Args
     private static final String MODE_OPEN = "open";         // just open the app
+    private static final String MODE_EXPLUS = Catalog.MODE_EXPLUS;
+    private static final String MODE_DOLPHIN = Catalog.MODE_DOLPHIN;
+    private static final String MODE_RETROARCH = Catalog.MODE_RETROARCH;
 
     /** A recognized emulator (known, heuristic or manual). */
     private static class Emu {
@@ -129,6 +134,7 @@ public class MainActivity extends Activity {
         String system;
         String mode;
         String[] activities = new String[0];
+        String core = ""; // RetroArch core (retroarch mode)
         boolean manual = false;
         int priority = 100; // lower = preferred in automatic mode
 
@@ -146,55 +152,37 @@ public class MainActivity extends Activity {
     /** Known emulators, in automatic-mode preference order. */
     private static List<Emu> knownEmulators() {
         List<Emu> list = new ArrayList<Emu>();
-        // PSP
-        list.add(new Emu("org.ppsspp.ppsspp", "PPSSPP", Item.SYS_PSP, MODE_PPSSPP, 10,
-                "org.ppsspp.ppsspp.PpssppActivity"));
-        list.add(new Emu("org.ppsspp.ppssppgold", "PPSSPP Gold", Item.SYS_PSP, MODE_PPSSPP, 11,
-                "org.ppsspp.ppsspp.PpssppActivity"));
-        list.add(new Emu("org.ppsspp.ppsspplegacy", "PPSSPP Legacy", Item.SYS_PSP, MODE_PPSSPP, 12,
-                "org.ppsspp.ppsspp.PpssppActivity"));
-        // PS2
-        list.add(new Emu("xyz.aethersx2.android", "AetherSX2 / NetherSX2", Item.SYS_PS2,
-                MODE_BOOTPATH, 10, "xyz.aethersx2.android.EmulationActivity"));
-        list.add(new Emu("xyz.trizle.nethersx2", "NetherSX2", Item.SYS_PS2,
-                MODE_BOOTPATH, 11, "xyz.aethersx2.android.EmulationActivity"));
-        list.add(new Emu("xyz.aethersx2.tturnip", "NetherSX2 (Turnip)", Item.SYS_PS2,
-                MODE_BOOTPATH, 12, "xyz.aethersx2.android.EmulationActivity"));
-        list.add(new Emu("xyz.aethersx2.custom", "AetherSX2 (custom)", Item.SYS_PS2,
-                MODE_BOOTPATH, 13, "xyz.aethersx2.android.EmulationActivity"));
-        list.add(new Emu("come.nanodata.armsx2", "ARMSX2", Item.SYS_PS2, MODE_VIEW, 14,
-                "com.armsx2.MainActivity", "kr.co.iefriends.pcsx2.MainActivity"));
-        list.add(new Emu("com.armsx2", "ARMSX2", Item.SYS_PS2, MODE_VIEW, 15,
-                "com.armsx2.MainActivity", "kr.co.iefriends.pcsx2.MainActivity"));
-        list.add(new Emu("come.nanodata.armsx2.debug", "ARMSX2 (debug)", Item.SYS_PS2,
-                MODE_VIEW, 16, "com.armsx2.MainActivity", "kr.co.iefriends.pcsx2.MainActivity"));
-        list.add(new Emu("org.purei.play", "Play!", Item.SYS_PS2, MODE_VIEW, 20));
-        list.add(new Emu("com.damonplay.damonps2.free", "DamonPS2", Item.SYS_PS2, MODE_VIEW, 21));
-        list.add(new Emu("com.retroarch", "RetroArch (core de PS2)", Item.SYS_PS2, MODE_VIEW, 30));
-        list.add(new Emu("com.retroarch.aarch64", "RetroArch 64 (core de PS2)", Item.SYS_PS2,
-                MODE_VIEW, 31));
-        list.add(new Emu("com.retroarch.ra32", "RetroArch 32 (core de PS2)", Item.SYS_PS2,
-                MODE_VIEW, 32));
-        // 3DS
-        String emu3ds = "org.citra.citra_emu.activities.EmulationActivity";
-        list.add(new Emu("org.azahar_emu.azahar", "Azahar", Item.SYS_3DS, MODE_GAMEPATH, 10, emu3ds));
-        list.add(new Emu("io.github.lime3ds.android", "Lime3DS", Item.SYS_3DS, MODE_GAMEPATH, 11, emu3ds));
-        list.add(new Emu("org.citra.citra_emu", "Citra", Item.SYS_3DS, MODE_GAMEPATH, 12, emu3ds));
-        list.add(new Emu("org.citra.emu", "Citra MMJ", Item.SYS_3DS, MODE_GAMEPATH, 13, emu3ds));
-        list.add(new Emu("io.github.mandarine3ds.mandarine", "Mandarine", Item.SYS_3DS,
-                MODE_GAMEPATH, 14, emu3ds));
-        list.add(new Emu("com.retroarch", "RetroArch (core de 3DS)", Item.SYS_3DS, MODE_VIEW, 30));
-        list.add(new Emu("com.retroarch.aarch64", "RetroArch 64 (core de 3DS)", Item.SYS_3DS,
-                MODE_VIEW, 31));
-        list.add(new Emu("com.retroarch.ra32", "RetroArch 32 (core de 3DS)", Item.SYS_3DS,
-                MODE_VIEW, 32));
-        // PSP via RetroArch is also an option.
-        list.add(new Emu("com.retroarch", "RetroArch (core de PSP)", Item.SYS_PSP, MODE_VIEW, 30));
-        list.add(new Emu("com.retroarch.aarch64", "RetroArch 64 (core de PSP)", Item.SYS_PSP,
-                MODE_VIEW, 31));
-        list.add(new Emu("com.retroarch.ra32", "RetroArch 32 (core de PSP)", Item.SYS_PSP,
-                MODE_VIEW, 32));
+        for (Catalog.SysDef def : Catalog.all()) {
+            for (Catalog.EmuDef emuDef : def.emulators) {
+                list.add(new Emu(emuDef.pkg, emuDef.label, def.id,
+                        emuDef.mode, emuDef.priority, emuDef.activities));
+            }
+            if (def.retroCore != null) {
+                for (int i = 0; i < Catalog.RETROARCH_PKGS.length; i++) {
+                    Emu emu = new Emu(Catalog.RETROARCH_PKGS[i],
+                            Catalog.RETROARCH_LABELS[i] + " (core "
+                                    + coreDisplayName(def.retroCore) + ")",
+                            def.id, MODE_RETROARCH, 30 + i,
+                            "com.retroarch.browser.retroactivity"
+                                    + ".RetroActivityFuture");
+                    emu.core = def.retroCore;
+                    list.add(emu);
+                }
+            }
+        }
         return list;
+    }
+
+    /** "pcsx_rearmed_libretro_android.so" -> "pcsx_rearmed". */
+    private static String coreDisplayName(String coreFile) {
+        String name = coreFile;
+        if (name.endsWith("_libretro_android.so")) {
+            name = name.substring(0,
+                    name.length() - "_libretro_android.so".length());
+        } else if (name.endsWith(".so")) {
+            name = name.substring(0, name.length() - 3);
+        }
+        return name;
     }
 
     private SharedPreferences prefs;
@@ -243,6 +231,7 @@ public class MainActivity extends Activity {
     private String pendingFolderSystem = "AUTO";
     private String pendingManualName = null;
     private boolean scanCancelled = false;
+    private int lastScanPs3Count = 0;
     private boolean coverCancelled = false;
 
     private static class AppInfo {
@@ -542,6 +531,14 @@ public class MainActivity extends Activity {
         if (name == null) return false;
         String n = name.toLowerCase(Locale.ROOT);
         if (n.matches(".*scph\\d+.*")) return true;
+        if (n.contains("dc_boot") || n.contains("dc_flash")
+                || n.contains("prod.keys") || n.contains("title.keys")
+                || n.contains("bootrom") || n.contains("firmware.bin")
+                || n.contains("bios7") || n.contains("bios9")
+                || n.contains("gba_bios") || n.contains("nds_bios")
+                || n.contains("sega_100") || n.contains("mpr-17933")) {
+            return true;
+        }
         return n.matches(".*(^|[^a-z])bios([^a-z]|$).*");
     }
 
@@ -977,7 +974,9 @@ public class MainActivity extends Activity {
         if (FILTER_ALL.equals(filter)) return "todos os jogos";
         if (FILTER_FAV.equals(filter)) return "favoritos";
         if (FILTER_RECENT.equals(filter)) return "recentes";
-        return filter;
+        if ("Apps".equals(filter)) return "apps";
+        if ("Atalhos".equals(filter)) return "atalhos";
+        return Catalog.displayName(filter);
     }
 
     /** Grouped covers: download from the internet or restore the originals. */
@@ -997,21 +996,46 @@ public class MainActivity extends Activity {
     }
 
     private void showFilterDialog() {
-        final String[] values = {FILTER_ALL, FILTER_FAV, FILTER_RECENT,
-                Item.SYS_PSP, Item.SYS_PS2, Item.SYS_3DS, Item.SYS_PC,
-                "Apps", "Atalhos"};
-        final String[] names = {"Todos os jogos", "Favoritos", "Recentes",
-                "PSP", "PS2", "3DS", "PC", "Apps", "Atalhos"};
-        String[] labels = new String[values.length];
-        for (int i = 0; i < values.length; i++) {
-            labels[i] = (values[i].equals(filter) ? "\u2713 " : "") + names[i];
+        final List<String> values = new ArrayList<String>();
+        final List<String> names = new ArrayList<String>();
+        values.add(FILTER_ALL); names.add("Todos os jogos");
+        values.add(FILTER_FAV); names.add("Favoritos");
+        values.add(FILTER_RECENT); names.add("Recentes");
+        Set<String> present = new HashSet<String>();
+        boolean hasPc = false, hasApps = false, hasShortcuts = false;
+        for (Item it : items) {
+            if (Item.TYPE_ROM.equals(it.type)) present.add(it.system);
+            else if (Item.TYPE_PC.equals(it.type)) hasPc = true;
+            else if (Item.TYPE_APP.equals(it.type)) hasApps = true;
+            else if (Item.TYPE_SHORTCUT.equals(it.type)
+                    || Item.TYPE_HOME_SHORTCUT.equals(it.type)) {
+                hasShortcuts = true;
+            }
+        }
+        for (Catalog.SysDef def : Catalog.all()) {
+            if (present.contains(def.id)) {
+                values.add(def.id);
+                names.add(def.display);
+            }
+        }
+        if (present.contains(Item.SYS_GAME)) {
+            values.add(Item.SYS_GAME);
+            names.add("Sem sistema");
+        }
+        if (hasPc) { values.add(Item.SYS_PC); names.add("PC"); }
+        if (hasApps) { values.add("Apps"); names.add("Apps"); }
+        if (hasShortcuts) { values.add("Atalhos"); names.add("Atalhos"); }
+        String[] labels = new String[values.size()];
+        for (int i = 0; i < values.size(); i++) {
+            labels[i] = (values.get(i).equals(filter) ? "\u2713 " : "")
+                    + names.get(i);
         }
         new AlertDialog.Builder(this)
                 .setTitle("Mostrar")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        filter = values[which];
+                        filter = values.get(which);
                         refreshHubGrid();
                     }
                 })
@@ -1072,9 +1096,31 @@ public class MainActivity extends Activity {
         content.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        String[] systems = {Item.SYS_PSP, Item.SYS_PS2, Item.SYS_3DS};
+        // Only systems with a detected emulator or a game in the library;
+        // the rest of the catalog comes in via "Adicionar manualmente".
+        List<String> systems = new ArrayList<String>();
+        for (Catalog.SysDef def : Catalog.all()) {
+            boolean relevant = !emulatorsForSystem(def.id).isEmpty();
+            if (!relevant) {
+                for (Item it : items) {
+                    if (Item.TYPE_ROM.equals(it.type)
+                            && def.id.equals(it.system)) {
+                        relevant = true;
+                        break;
+                    }
+                }
+            }
+            if (relevant) systems.add(def.id);
+        }
+        if (systems.isEmpty()) {
+            TextView none = text("Nenhum emulador detectado ainda. "
+                    + "Adicione um manualmente abaixo, ou escaneie uma "
+                    + "pasta de jogos pela bolinha.", 13, MUTED, false);
+            none.setPadding(dp(4), dp(4), dp(4), dp(8));
+            listBox.addView(none);
+        }
         for (final String system : systems) {
-            TextView header = text(system, 13, ACCENT, true);
+            TextView header = text(Catalog.fullName(system), 13, ACCENT, true);
             header.setLetterSpacing(0.15f);
             header.setPadding(0, dp(14), 0, dp(6));
             listBox.addView(header);
@@ -1084,7 +1130,10 @@ public class MainActivity extends Activity {
             for (Emu emu : emus) if (emu.pkg.equals(def)) effective = emu;
             if (effective == null && !emus.isEmpty()) effective = emus.get(0);
             if (emus.isEmpty()) {
-                TextView none = text("Nenhum detectado. Adicione manualmente abaixo.",
+                Catalog.SysDef sysDef = Catalog.byId(system);
+                TextView none = text("Nenhum detectado. "
+                        + (sysDef != null ? sysDef.installHint + ". " : "")
+                        + "Ou adicione manualmente abaixo.",
                         13, MUTED, false);
                 none.setPadding(dp(4), dp(4), dp(4), dp(8));
                 listBox.addView(none);
@@ -1121,7 +1170,8 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         prefs.edit().putString("emu_default_" + system, emu.pkg).apply();
-                        toast(emu.label + " é o emulador padrão de " + system + ".");
+                        toast(emu.label + " é o emulador padrão de "
+                                + Catalog.displayName(system) + ".");
                         showEmulatorsScreen();
                     }
                 });
@@ -1178,15 +1228,24 @@ public class MainActivity extends Activity {
         if (MODE_BOOTPATH.equals(mode)) return "Abre o jogo (bootPath)";
         if (MODE_GAMEPATH.equals(mode)) return "Abre o jogo (GamePath)";
         if (MODE_PPSSPP.equals(mode)) return "Abre o jogo (PPSSPP)";
+        if (MODE_EXPLUS.equals(mode)) return "Abre o jogo (.emu)";
+        if (MODE_DOLPHIN.equals(mode)) return "Abre o jogo (Dolphin)";
+        if (MODE_RETROARCH.equals(mode)) return "Abre no RetroArch (core)";
         if (MODE_OPEN.equals(mode)) return "Só abre o app";
         return "Abre o arquivo do jogo";
     }
 
     private void startAddManualEmulator() {
-        final String[] systems = {Item.SYS_PSP, Item.SYS_PS2, Item.SYS_3DS};
+        final List<Catalog.SysDef> defs = Catalog.all();
+        final String[] systems = new String[defs.size()];
+        String[] systemLabels = new String[defs.size()];
+        for (int i = 0; i < defs.size(); i++) {
+            systems[i] = defs.get(i).id;
+            systemLabels[i] = defs.get(i).full;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Emulador de qual sistema?")
-                .setItems(systems, new DialogInterface.OnClickListener() {
+                .setItems(systemLabels, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         final String system = systems[which];
@@ -1197,10 +1256,13 @@ public class MainActivity extends Activity {
                                         "Abrir arquivo do jogo",
                                         "bootPath (AetherSX2/NetherSX2)",
                                         "GamePath (Azahar/Citra)",
+                                        "AutoStartFile (Dolphin)",
+                                        "RetroArch (core do sistema)",
                                         "Só abrir o app"
                                 };
                                 final String[] modes = {
-                                        MODE_VIEW, MODE_BOOTPATH, MODE_GAMEPATH, MODE_OPEN
+                                        MODE_VIEW, MODE_BOOTPATH, MODE_GAMEPATH,
+                                        MODE_DOLPHIN, MODE_RETROARCH, MODE_OPEN
                                 };
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("Como o " + app.label + " abre um jogo?")
@@ -1219,13 +1281,21 @@ public class MainActivity extends Activity {
                                                         Emu emu = new Emu(app.pkg, app.label,
                                                                 system, modes[w], 5);
                                                         emu.manual = true;
+                                                        Catalog.SysDef def =
+                                                                Catalog.byId(system);
+                                                        if (MODE_RETROARCH.equals(modes[w])
+                                                                && def != null
+                                                                && def.retroCore != null) {
+                                                            emu.core = def.retroCore;
+                                                        }
                                                         manuals.add(emu);
                                                         saveManualEmulators(manuals);
                                                         prefs.edit().putString(
                                                                 "emu_default_" + system,
                                                                 app.pkg).apply();
                                                         toast(app.label + " agora é o emulador de "
-                                                                + system + ", senhor Stark.");
+                                                                + Catalog.displayName(system)
+                                                                + ", senhor Stark.");
                                                         showEmulatorsScreen();
                                                     }
                                                 })
@@ -1261,7 +1331,9 @@ public class MainActivity extends Activity {
             if (hideEmus && Item.TYPE_APP.equals(it.type) && emuPkgs.contains(it.pkg)) continue;
             if (!itemMatchesFilter(it)) continue;
             if (!q.isEmpty() && !it.name.toLowerCase(Locale.ROOT).contains(q)
-                    && !it.system.toLowerCase(Locale.ROOT).contains(q)) continue;
+                    && !it.system.toLowerCase(Locale.ROOT).contains(q)
+                    && !Catalog.displayName(it.system)
+                            .toLowerCase(Locale.ROOT).contains(q)) continue;
             list.add(it);
         }
         if (FILTER_RECENT.equals(filter)) {
@@ -1368,7 +1440,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         // System badge
-        TextView badge = text(it.system, 9, ACCENT, true);
+        TextView badge = text(Catalog.displayName(it.system), 9, ACCENT, true);
         badge.setPadding(dp(6), dp(2), dp(6), dp(2));
         badge.setBackground(rounded(Color.argb(190, 12, 13, 15), 0, 8));
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
@@ -1429,7 +1501,7 @@ public class MainActivity extends Activity {
         labels.add("Trocar capa"); actions.add(3);
         labels.add("Voltar capa original"); actions.add(11);
         if (Item.TYPE_ROM.equals(it.type)) {
-            labels.add("Sistema: " + it.system); actions.add(4);
+            labels.add("Sistema: " + Catalog.displayName(it.system)); actions.add(4);
             labels.add("Emulador: " + emulatorDisplayName(it)); actions.add(5);
         }
         // PC game (v12): only what works and what is needed. Opening
@@ -1506,17 +1578,33 @@ public class MainActivity extends Activity {
     }
 
     private void showSystemDialog(final Item it, final boolean launchAfter) {
-        final String[] systems = {Item.SYS_PSP, Item.SYS_PS2, Item.SYS_3DS, Item.SYS_GAME};
-        final String[] labels = {"PSP", "PS2", "3DS", "Outro / não sei"};
+        final List<Catalog.SysDef> defs = Catalog.all();
+        final String[] systems = new String[defs.size() + 1];
+        String[] labels = new String[defs.size() + 1];
+        for (int i = 0; i < defs.size(); i++) {
+            systems[i] = defs.get(i).id;
+            labels[i] = (defs.get(i).id.equals(it.system) ? "\u2713 " : "")
+                    + defs.get(i).full;
+        }
+        systems[defs.size()] = Item.SYS_GAME;
+        labels[defs.size()] = (Item.SYS_GAME.equals(it.system) ? "\u2713 " : "")
+                + "Outro / não sei";
         new AlertDialog.Builder(this)
                 .setTitle("Sistema de \"" + it.name + "\"")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        if (!systems[which].equals(it.system)) {
                         it.system = systems[which];
+                            // The chosen emulator was for the old system:
+                            // back to automatic for the new system.
+                            it.emulatorPkg = "";
+                        }
                         saveItems();
                         refreshHubGrid();
-                        if (launchAfter && !Item.SYS_GAME.equals(it.system)) launchItem(it);
+                        if (launchAfter && !Item.SYS_GAME.equals(it.system)) {
+                            launchItem(it);
+                        }
                     }
                 })
                 .show();
@@ -1646,26 +1734,14 @@ public class MainActivity extends Activity {
 
     /** Recognizes an emulator by name/package; null if it does not look like one. */
     private Emu heuristicEmulator(String pkg, String label, String hay) {
-        if (hay.contains("ppsspp")) {
-            return new Emu(pkg, label, Item.SYS_PSP, MODE_PPSSPP, 40,
-                    "org.ppsspp.ppsspp.PpssppActivity");
+        if (hay.contains("retroarch")) return null;
+        for (Catalog.SysDef def : Catalog.all()) {
+            for (Catalog.Heuristic h : def.heuristics) {
+                if (hay.contains(h.keyword)) {
+                    return new Emu(pkg, label, def.id, h.mode, 40,
+                            h.activities);
         }
-        if (hay.contains("armsx2")) {
-            return new Emu(pkg, label, Item.SYS_PS2, MODE_VIEW, 40,
-                    "com.armsx2.MainActivity", "kr.co.iefriends.pcsx2.MainActivity");
         }
-        if (hay.contains("aethersx2") || hay.contains("nethersx2")) {
-            return new Emu(pkg, label, Item.SYS_PS2, MODE_BOOTPATH, 40,
-                    "xyz.aethersx2.android.EmulationActivity");
-        }
-        if (hay.contains("damonps2") || hay.contains("pcsx2")) {
-            return new Emu(pkg, label, Item.SYS_PS2, MODE_VIEW, 41);
-        }
-        if (hay.contains("azahar") || hay.contains("citra") || hay.contains("lime3ds")
-                || hay.contains("mandarine") || hay.contains("borked3ds")
-                || hay.contains("panda3ds")) {
-            return new Emu(pkg, label, Item.SYS_3DS, MODE_GAMEPATH, 40,
-                    "org.citra.citra_emu.activities.EmulationActivity");
         }
         // Generic terms only in the package, so as not to catch just any app.
         String p = pkg.toLowerCase(Locale.ROOT);
@@ -1690,6 +1766,13 @@ public class MainActivity extends Activity {
                 Emu emu = new Emu(o.optString("pkg"), o.optString("label"),
                         o.optString("system"), o.optString("mode", MODE_VIEW), 5);
                 emu.manual = true;
+                emu.core = o.optString("core", "");
+                if (MODE_RETROARCH.equals(emu.mode) && emu.core.isEmpty()) {
+                    Catalog.SysDef def = Catalog.byId(emu.system);
+                    if (def != null && def.retroCore != null) {
+                        emu.core = def.retroCore;
+                    }
+                }
                 if (!emu.pkg.isEmpty()) list.add(emu);
             }
         } catch (Exception ignored) {
@@ -1706,6 +1789,7 @@ public class MainActivity extends Activity {
                 o.put("label", emu.label);
                 o.put("system", emu.system);
                 o.put("mode", emu.mode);
+                o.put("core", emu.core == null ? "" : emu.core);
             } catch (Exception ignored) {
             }
             arr.put(o);
@@ -1741,10 +1825,19 @@ public class MainActivity extends Activity {
         Emu emu = findEmulator(it.system, it.emulatorPkg);
         if (emu != null) return emu;
         if (it.emulatorPkg != null && !it.emulatorPkg.isEmpty() && isInstalled(it.emulatorPkg)) {
-            // Chosen manually and installed, even if outside detection.
-            String mode = Item.SYS_PSP.equals(it.system) ? MODE_PPSSPP
-                    : Item.SYS_3DS.equals(it.system) ? MODE_GAMEPATH : MODE_VIEW;
-            return new Emu(it.emulatorPkg, appLabel(it.emulatorPkg), it.system, mode, 5);
+            // Manually chosen and installed, even if not detected.
+            Catalog.SysDef def = Catalog.byId(it.system);
+            if (def != null && def.retroCore != null
+                    && it.emulatorPkg.startsWith("com.retroarch")) {
+                Emu retro = new Emu(it.emulatorPkg,
+                        appLabel(it.emulatorPkg), it.system, MODE_RETROARCH, 5,
+                        "com.retroarch.browser.retroactivity"
+                                + ".RetroActivityFuture");
+                retro.core = def.retroCore;
+                return retro;
+            }
+            return new Emu(it.emulatorPkg, appLabel(it.emulatorPkg), it.system,
+                    Catalog.defaultModeForSystem(it.system), 5);
         }
         String def = prefs.getString("emu_default_" + it.system, "");
         emu = findEmulator(it.system, def);
@@ -1802,13 +1895,36 @@ public class MainActivity extends Activity {
     }
 
     private String emulatorHint(String system) {
-        if (Item.SYS_PSP.equals(system)) return "Nenhum emulador de PSP encontrado. Instale o PPSSPP ou adicione um emulador manualmente na bolinha → Emuladores.";
-        if (Item.SYS_PS2.equals(system)) return "Nenhum emulador de PS2 encontrado. Instale o ARMSX2 ou o NetherSX2, ou adicione um manualmente na bolinha → Emuladores.";
-        if (Item.SYS_3DS.equals(system)) return "Nenhum emulador de 3DS encontrado. Instale o Azahar ou adicione um manualmente na bolinha → Emuladores.";
-        return "Nenhum emulador definido para este jogo.";
+        Catalog.SysDef def = Catalog.byId(system);
+        if (def == null) return "Nenhum emulador definido para este jogo.";
+        return "Nenhum emulador de " + def.display + " encontrado. "
+                + def.installHint + ", ou adicione um manualmente na "
+                + "bolinha \u2192 Emuladores.";
+    }
+
+    /** Short PS3 explanation: it does not run on the phone. */
+    private void showPs3Explanation(int count) {
+        String found = count > 0
+                ? "Achei " + count + (count == 1 ? " arquivo" : " arquivos")
+                        + " de PS3 nessa pasta.\n\n"
+                : "";
+        new AlertDialog.Builder(this)
+                .setTitle("PS3 no celular?")
+                .setView(dialogMessage(found
+                        + "Jogo de PS3 não roda no celular, senhor Stark: "
+                        + "não existe emulador de PS3 para Android que "
+                        + "rode de verdade. No PC, quem roda é o RPCS3. "
+                        + "Por isso esses arquivos não entraram na "
+                        + "biblioteca."))
+                .setPositiveButton("Entendi", null)
+                .show();
     }
 
     private void launchRom(final Item it) {
+        if (Catalog.SYS_PS3.equals(it.system)) {
+            showPs3Explanation(0);
+            return;
+        }
         if (Item.SYS_GAME.equals(it.system)
                 && (it.emulatorPkg == null || it.emulatorPkg.isEmpty())) {
             showSystemDialog(it, true);
@@ -1824,6 +1940,14 @@ public class MainActivity extends Activity {
             grantUriPermission(emu.pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (Exception ignored) {
         }
+        if (MODE_RETROARCH.equals(emu.mode)) {
+            // A core not downloaded in RetroArch = black screen with no
+            // warning from it; warn first, with the exact core name.
+            toast("Abrindo no RetroArch (core "
+                    + coreDisplayName(emu.core) + "). Se ficar tela preta, "
+                    + "baixe esse core no RetroArch: Online Updater "
+                    + "\u2192 Core Downloader.");
+        }
         if (tryLaunchWithEmulator(it, emu, uri)) {
             markUsed(it);
         } else {
@@ -1838,8 +1962,13 @@ public class MainActivity extends Activity {
         for (String activity : emu.activities) {
             attempts.add(buildRomIntent(emu, activity, uri));
         }
+        if (!MODE_RETROARCH.equals(emu.mode)
+                && !MODE_DOLPHIN.equals(emu.mode)) {
         attempts.add(buildRomIntent(emu, null, uri));
-        Intent launch = pm.getLaunchIntentForPackage(emu.pkg);
+        }
+        Intent launch = MODE_RETROARCH.equals(emu.mode)
+                || MODE_DOLPHIN.equals(emu.mode)
+                ? null : pm.getLaunchIntentForPackage(emu.pkg);
         if (launch != null) {
             launch.setAction(Intent.ACTION_VIEW);
             launch.setDataAndType(uri, "application/octet-stream");
@@ -1868,6 +1997,31 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /**
+     * Real file path from the granted folder URI
+     * (primary:ROMs/game.sfc -> /storage/emulated/0/ROMs/game.sfc).
+     * RetroArch needs a path, not content://. Null if not possible.
+     */
+    private String realPathFromUri(Uri uri) {
+        try {
+            if ("file".equals(uri.getScheme())) return uri.getPath();
+            String docId = DocumentsContract.getDocumentId(uri);
+            int colon = docId.indexOf(':');
+            if (colon < 0) return null;
+            String volume = docId.substring(0, colon);
+            String rest = docId.substring(colon + 1);
+            if ("primary".equalsIgnoreCase(volume)) {
+                return "/storage/emulated/0/" + rest;
+            }
+            if ("home".equalsIgnoreCase(volume)) {
+                return "/storage/emulated/0/Documents/" + rest;
+            }
+            return "/storage/" + volume + "/" + rest;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private Intent buildRomIntent(Emu emu, String activity, Uri uri) {
         Intent intent;
         if (MODE_BOOTPATH.equals(emu.mode)) {
@@ -1882,6 +2036,26 @@ public class MainActivity extends Activity {
             intent = new Intent(Intent.ACTION_VIEW);
             intent.setData(uri);
             intent.putExtra("GamePath", uri.toString());
+        } else if (MODE_EXPLUS.equals(emu.mode)) {
+            // .emu family (Snes9x EX+, MD.emu, NES.emu...): VIEW on the
+            // file + Uri extra, as the frontends call it.
+            intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/octet-stream");
+            intent.putExtra("Uri", uri);
+        } else if (MODE_DOLPHIN.equals(emu.mode)) {
+            intent = new Intent(Intent.ACTION_MAIN);
+            intent.setData(uri);
+            intent.putExtra("AutoStartFile", uri.toString());
+        } else if (MODE_RETROARCH.equals(emu.mode)) {
+            // RetroArch: ROM + LIBRETRO (full path of the core in the
+            // installed package's default cores folder).
+            intent = new Intent(Intent.ACTION_MAIN);
+            String path = realPathFromUri(uri);
+            intent.putExtra("ROM", path != null ? path : uri.toString());
+            String core = emu.core == null ? "" : emu.core;
+            intent.putExtra("LIBRETRO",
+                    "/data/data/" + emu.pkg + "/cores/" + core);
+            intent.setData(uri);
         } else { // MODE_VIEW / generic (ARMSX2, Play!, DamonPS2, RetroArch…)
             intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/octet-stream");
@@ -2351,9 +2525,17 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ ROM folder
 
     private void showFolderSystemDialog() {
-        final String[] labels = {"Automático (pela pasta e extensão)", "PSP", "PS2", "3DS",
-                "PC (arquivos .steam do GameHub)"};
-        final String[] values = {"AUTO", Item.SYS_PSP, Item.SYS_PS2, Item.SYS_3DS, Item.SYS_PC};
+        List<Catalog.SysDef> defs = Catalog.all();
+        final String[] labels = new String[defs.size() + 2];
+        final String[] values = new String[defs.size() + 2];
+        labels[0] = "Automático (pela pasta e extensão)";
+        values[0] = "AUTO";
+        for (int i = 0; i < defs.size(); i++) {
+            labels[i + 1] = defs.get(i).full;
+            values[i + 1] = defs.get(i).id;
+        }
+        labels[defs.size() + 1] = "PC (arquivos .steam do GameHub)";
+        values[defs.size() + 1] = Item.SYS_PC;
         new AlertDialog.Builder(this)
                 .setTitle("Pasta de jogos de qual sistema?")
                 .setItems(labels, new DialogInterface.OnClickListener() {
@@ -2426,12 +2608,14 @@ public class MainActivity extends Activity {
                             }
                         }
                         int added = 0;
+                        final List<Item> addedItems = new ArrayList<Item>();
                         for (Item it : found) {
                             boolean dupSteam = Item.TYPE_PC.equals(it.type)
                                     && it.steamAppId != null && !it.steamAppId.isEmpty()
                                     && !existingSteamIds.add(it.steamAppId);
                             if (!dupSteam && existingUris.add(it.uri)) {
                                 items.add(it);
+                                addedItems.add(it);
                                 added++;
                                 if (Item.TYPE_PC.equals(it.type)
                                         && !it.steamAppId.isEmpty()
@@ -2449,7 +2633,57 @@ public class MainActivity extends Activity {
                         } else {
                             toast(added + (added == 1 ? " jogo adicionado" : " jogos adicionados")
                                     + ", senhor Stark.");
+                        }
+                        // PS3 (explanation) -> ambiguous-system question,
+                        // once per folder -> cover offer.
+                        final Runnable afterQuestions = new Runnable() {
+                            @Override public void run() {
+                                if (!addedItems.isEmpty()) {
                             offerCoverDownload(null);
+                                }
+                            }
+                        };
+                        final Runnable askAmbiguous = new Runnable() {
+                            @Override public void run() {
+                                askAmbiguousSystems(addedItems, afterQuestions);
+                            }
+                        };
+                        if (lastScanPs3Count > 0) {
+                            final int ps3Count = lastScanPs3Count;
+                            lastScanPs3Count = 0;
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("PS3 no celular?")
+                                    .setView(dialogMessage(
+                                            "Achei " + ps3Count
+                                            + (ps3Count == 1 ? " arquivo"
+                                                    : " arquivos")
+                                            + " de PS3 nessa pasta.\n\n"
+                                            + "Jogo de PS3 não roda no "
+                                            + "celular, senhor Stark: não "
+                                            + "existe emulador de PS3 para "
+                                            + "Android que rode de verdade. "
+                                            + "No PC, quem roda é o RPCS3. "
+                                            + "Por isso esses arquivos não "
+                                            + "entraram na biblioteca."))
+                                    .setPositiveButton("Entendi",
+                                            new DialogInterface.OnClickListener() {
+                                                @Override
+                                                public void onClick(
+                                                        DialogInterface d, int w) {
+                                                    askAmbiguous.run();
+                                                }
+                                            })
+                                    .setOnCancelListener(
+                                            new DialogInterface.OnCancelListener() {
+                                                @Override
+                                                public void onCancel(
+                                                        DialogInterface d) {
+                                                    askAmbiguous.run();
+                                                }
+                                            })
+                                    .show();
+                        } else {
+                            askAmbiguous.run();
                         }
                     }
                 });
@@ -2493,14 +2727,23 @@ public class MainActivity extends Activity {
     private List<Item> scanFolder(Uri treeUri, String chosenSystem, final TextView progressText) {
         List<Item> found = new ArrayList<Item>();
         List<ImageEntry> images = new ArrayList<ImageEntry>();
+        Set<String> cueBases = new HashSet<String>();
+        lastScanPs3Count = 0;
         String rootId;
         try {
             rootId = DocumentsContract.getTreeDocumentId(treeUri);
         } catch (Exception e) {
             return found;
         }
+        // The chosen folder's name also identifies the system
+        // (picking the "SNES" or "PS3" folder directly, for example).
+        String rootPath = "";
+        int colon = rootId.indexOf(':');
+        if (colon >= 0 && colon + 1 < rootId.length()) {
+            rootPath = "/" + rootId.substring(colon + 1);
+        }
         ArrayDeque<DirEntry> queue = new ArrayDeque<DirEntry>();
-        queue.add(new DirEntry(rootId, "", 0));
+        queue.add(new DirEntry(rootId, rootPath, 0));
         int scanned = 0;
         final int maxDepth = 6;
         final int maxFiles = 3000;
@@ -2545,8 +2788,17 @@ public class MainActivity extends Activity {
                             }
                         });
                     }
+                    String lowerName = name.toLowerCase(Locale.ROOT);
+                    if (lowerName.endsWith(".cue")) {
+                        cueBases.add((dir.path + "/" + baseName(name))
+                                .toLowerCase(Locale.ROOT));
+                    }
                     String system = systemForFile(name, dir.path, chosenSystem);
                     if (system == null) continue;
+                    if (Catalog.SYS_PS3.equals(system)) {
+                        lastScanPs3Count++;
+                        continue;
+                    }
                     Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
                     Item it = new Item();
                     it.system = system;
@@ -2564,6 +2816,19 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             } finally {
                 if (cursor != null) cursor.close();
+            }
+        }
+        // A .bin/.img with a same-named .cue is that game's data
+        // track: keep only the .cue, no duplicate in the grid.
+        for (int i = found.size() - 1; i >= 0; i--) {
+            Item it = found.get(i);
+            String decoded = Uri.decode(it.uri);
+            String file = decoded.substring(decoded.lastIndexOf('/') + 1);
+            String lowerFile = file.toLowerCase(Locale.ROOT);
+            if (lowerFile.endsWith(".bin") || lowerFile.endsWith(".img")) {
+                String key = (parentPathOfUri(it.uri) + "/"
+                        + baseName(file)).toLowerCase(Locale.ROOT);
+                if (cueBases.contains(key)) found.remove(i);
             }
         }
         // Local cover: an image with the same name as the game in the scanned folder.
@@ -2606,6 +2871,13 @@ public class MainActivity extends Activity {
     /** Decides a file's system; null = not a known game. */
     private String systemForFile(String fileName, String path, String chosenSystem) {
         if (isBiosName(fileName)) return null; // BIOS is not a game
+        if (path != null) {
+            for (String segment : path.split("/")) {
+                String n = segment.toLowerCase(Locale.ROOT)
+                        .replaceAll("[^a-z0-9]", "");
+                if (n.equals("bios") || n.equals("firmware")) return null;
+            }
+        }
         String lower = fileName.toLowerCase(Locale.ROOT);
         int dot = lower.lastIndexOf('.');
         if (dot < 0) return null;
@@ -2615,46 +2887,100 @@ public class MainActivity extends Activity {
         if (ext.equals("steam") || ext.equals("steamappid") || ext.equals("pcgame")) {
             return Item.SYS_PC;
         }
-
-        if (!"AUTO".equals(chosenSystem)) {
-            if (Item.SYS_PSP.equals(chosenSystem)
-                    && (ext.equals("iso") || ext.equals("cso") || ext.equals("pbp") || ext.equals("elf"))) {
-                return Item.SYS_PSP;
+        if (Item.SYS_PC.equals(chosenSystem)) return null;
+        return Catalog.detect(ext, path, chosenSystem);
             }
-            if (Item.SYS_PS2.equals(chosenSystem)
-                    && (ext.equals("iso") || ext.equals("chd") || ext.equals("gz")
-                    || ext.equals("mdf") || ext.equals("zso") || ext.equals("bin"))) {
-                return Item.SYS_PS2;
+
+    /** Folder (document path) of a scanned item. */
+    private String parentPathOfUri(String uri) {
+        String decoded = Uri.decode(uri);
+        int colon = decoded.lastIndexOf(':');
+        String path = colon >= 0 ? decoded.substring(colon + 1) : decoded;
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? "/" + path.substring(0, slash) : "";
             }
-            if (Item.SYS_3DS.equals(chosenSystem)
-                    && (ext.equals("3ds") || ext.equals("cci") || ext.equals("cxi") || ext.equals("ncch"))) {
-                return Item.SYS_3DS;
+
+    /**
+     * Ambiguous extension with no folder clue: asks the system once
+     * per folder and applies it to all its games. "Deixar sem sistema"
+     * keeps the "Sem sistema" badge and fixing stays in the game
+     * menu (Sistema: ...).
+     */
+    private void askAmbiguousSystems(final List<Item> addedItems,
+                                     final Runnable onDone) {
+        final Map<String, List<Item>> byFolder =
+                new java.util.LinkedHashMap<String, List<Item>>();
+        for (Item it : addedItems) {
+            if (Item.TYPE_ROM.equals(it.type)
+                    && Item.SYS_GAME.equals(it.system)) {
+                String folder = parentPathOfUri(it.uri);
+                List<Item> group = byFolder.get(folder);
+                if (group == null) {
+                    group = new ArrayList<Item>();
+                    byFolder.put(folder, group);
             }
-            return null;
+                group.add(it);
+        }
+        }
+        if (byFolder.isEmpty()) {
+            onDone.run();
+            return;
+        }
+        askAmbiguousFolder(new ArrayList<String>(byFolder.keySet()),
+                byFolder, 0, onDone);
         }
 
-        // Automatic: path clue first, extension second.
-        String p = path.toLowerCase(Locale.ROOT);
-        boolean romExt = ext.equals("iso") || ext.equals("cso") || ext.equals("pbp")
-                || ext.equals("elf") || ext.equals("chd") || ext.equals("gz")
-                || ext.equals("mdf") || ext.equals("zso") || ext.equals("3ds")
-                || ext.equals("cci") || ext.equals("cxi") || ext.equals("ncch");
-        if (!romExt) return null;
-        if (p.contains("psp") || p.contains("playstation portable")) return Item.SYS_PSP;
-        if (p.contains("ps2") || p.contains("playstation 2") || p.contains("playstation2")) {
-            return Item.SYS_PS2;
+    private void askAmbiguousFolder(final List<String> folders,
+                                    final Map<String, List<Item>> byFolder,
+                                    final int index,
+                                    final Runnable onDone) {
+        if (index >= folders.size()) {
+            onDone.run();
+            return;
         }
-        if (p.contains("3ds")) return Item.SYS_3DS;
-
-        if (ext.equals("cso") || ext.equals("pbp") || ext.equals("elf")) return Item.SYS_PSP;
-        if (ext.equals("chd") || ext.equals("gz") || ext.equals("mdf") || ext.equals("zso")) {
-            return Item.SYS_PS2;
+        final String folder = folders.get(index);
+        final List<Item> group = byFolder.get(folder);
+        final List<Catalog.SysDef> defs = Catalog.all();
+        String[] labels = new String[defs.size() + 1];
+        for (int i = 0; i < defs.size(); i++) labels[i] = defs.get(i).full;
+        labels[defs.size()] = "Deixar sem sistema por enquanto";
+        String folderName = folder.isEmpty() ? "pasta escolhida"
+                : folder.substring(folder.lastIndexOf('/') + 1);
+        StringBuilder examples = new StringBuilder();
+        for (int i = 0; i < Math.min(3, group.size()); i++) {
+            if (i > 0) examples.append(", ");
+            examples.append(group.get(i).name);
         }
-        if (ext.equals("3ds") || ext.equals("cci") || ext.equals("cxi") || ext.equals("ncch")) {
-            return Item.SYS_3DS;
-        }
-        // .iso with no clue: enters as "Game" and the system can be changed later.
-        return Item.SYS_GAME;
+        new AlertDialog.Builder(this)
+                .setTitle("Qual sistema é a pasta \"" + folderName + "\"?")
+                .setMessage(group.size()
+                        + (group.size() == 1 ? " jogo" : " jogos")
+                        + " sem sistema identificado (" + examples
+                        + (group.size() > 3 ? ", ..." : "")
+                        + "). A extensão não diz o console; vale para "
+                        + "todos os jogos dessa pasta.")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which < defs.size()) {
+                            for (Item it : group) {
+                                it.system = defs.get(which).id;
+                            }
+                            saveItems();
+                            refreshHubGrid();
+                        }
+                        askAmbiguousFolder(folders, byFolder, index + 1,
+                                onDone);
+                    }
+                })
+                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override
+                    public void onCancel(DialogInterface dialog) {
+                        askAmbiguousFolder(folders, byFolder, index + 1,
+                                onDone);
+                    }
+                })
+                .show();
     }
 
     /** Reads the Steam AppID from a .steam/.steamappid/.pcgame file. */
@@ -2688,10 +3014,7 @@ public class MainActivity extends Activity {
             int dot = name.lastIndexOf('.');
             if (dot <= 0) break;
             String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
-            if (ext.equals("iso") || ext.equals("cso") || ext.equals("pbp") || ext.equals("elf")
-                    || ext.equals("chd") || ext.equals("gz") || ext.equals("mdf") || ext.equals("zso")
-                    || ext.equals("bin") || ext.equals("3ds") || ext.equals("cci")
-                    || ext.equals("cxi") || ext.equals("ncch") || ext.equals("steam")
+            if (Catalog.isGameExt(ext) || ext.equals("steam")
                     || ext.equals("steamappid") || ext.equals("pcgame")) {
                 name = name.substring(0, dot);
             } else {
@@ -2746,6 +3069,8 @@ public class MainActivity extends Activity {
             if (exclude != null && it.id.equals(exclude.id)) continue;
             if (!Item.TYPE_ROM.equals(it.type) && !Item.TYPE_PC.equals(it.type)) continue;
             if (hasCoverFile(it)) continue; // already has one: do not download again
+            // A manually chosen cover is never overwritten by the automatic search.
+            if ("manual".equals(it.coverSource) && hasCoverFile(it)) continue;
             if (it.coverOriginal && !includeRestored) continue;
             targets.add(it);
         }
@@ -3034,7 +3359,7 @@ public class MainActivity extends Activity {
                             report.append("\n\nNão achei capa para:\n");
                             for (Item it : missing) {
                                 report.append("• ").append(it.name)
-                                        .append(" (").append(it.system).append(")\n");
+                                        .append(" (").append(Catalog.displayName(it.system)).append(")\n");
                             }
                             report.append("\nSegure o jogo e use \"Trocar capa\" "
                                     + "se quiser colocar uma imagem sua.");
@@ -3100,10 +3425,8 @@ public class MainActivity extends Activity {
     }
 
     private String libretroSystem(String system) {
-        if (Item.SYS_PS2.equals(system)) return "Sony - PlayStation 2";
-        if (Item.SYS_PSP.equals(system)) return "Sony - PlayStation Portable";
-        if (Item.SYS_3DS.equals(system)) return "Nintendo - Nintendo 3DS";
-        return null;
+        Catalog.SysDef def = Catalog.byId(system);
+        return def != null ? def.thumbFolder : null;
     }
 
     /** Libretro GitHub repository for the system (index fallback). */
@@ -3130,9 +3453,10 @@ public class MainActivity extends Activity {
         if (known != null) {
             systems.add(known);
         } else {
-            // Undefined system (.iso with no clue): tries all three.
+            // Undefined system (.iso with no clue): tries the disc systems.
             systems.add("Sony - PlayStation 2");
             systems.add("Sony - PlayStation Portable");
+            systems.add("Sony - PlayStation");
             systems.add("Nintendo - Nintendo 3DS");
         }
         String[] folders = {"Named_Boxarts", "Named_Titles", "Named_Snaps"};

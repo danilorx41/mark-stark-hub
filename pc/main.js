@@ -3,6 +3,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage } = require('ele
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const { MARK_CATALOG, markCatalogById, markCatalogByName } = require('./catalog');
+const detect = require('./detect');
 
 // ---------------------------------------------------------------- data
 // Portable: data next to the .exe when possible; otherwise AppData (userData).
@@ -20,11 +22,33 @@ let store = { items: [], emulators: [] }; // emulators: [{system, exe}]
 function loadStore() {
   DATA_FILE = path.join(dataDir(), 'mark-dados.json');
   try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     if (parsed && Array.isArray(parsed.items)) store = parsed;
     if (!Array.isArray(store.emulators)) store.emulators = [];
   } catch (e) { /* first run */ }
+  if (migrateStore()) saveStore();
+}
+/* Data from earlier versions stays valid: a hand-written system
+ * ("PS2") becomes the catalog systemId when it matches; the rest stays. */
+function migrateStore() {
+  let changed = false;
+  for (const emu of store.emulators) {
+    if (emu.systemId === undefined) {
+      const sys = markCatalogByName(emu.system);
+      emu.systemId = sys ? sys.id : null;
+      if (sys) emu.system = sys.short;
+      changed = true;
+    }
+  }
+  for (const item of store.items) {
+    if (item.type === 'rom' && item.systemId === undefined) {
+      const sys = markCatalogByName(item.system);
+      item.systemId = sys ? sys.id : null;
+      if (sys) item.system = sys.short;
+      changed = true;
+    }
+  }
+  return changed;
 }
 function saveStore() {
   try {
@@ -70,17 +94,15 @@ async function fileIconDataUrl(filePath) {
   } catch (e) { /* no icon */ }
   return null;
 }
-function prettyName(filePath) {
-  let base = path.basename(filePath);
-  base = base.replace(/\.(exe|lnk|bat|cmd|url|iso|cue|bin|chd|rvz|wbfs|nsp|xci|3ds|cia|nds|gba|gbc|gb|sfc|smc|nes|md|gen|z64|n64|v64|pbp|cso|gcm|gcz|wad|elf|dol)$/i, '');
-  base = base.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
-  // strips common ROM tags: (USA), [b], etc.
-  base = base.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  return base || path.basename(filePath);
+function emulatorFor(item) {
+  if (item.systemId) {
+    const bySystem = store.emulators.find(e => e.systemId === item.systemId);
+    if (bySystem) return bySystem.exe;
 }
-const ROM_EXTS = new Set(['.iso', '.cue', '.bin', '.chd', '.rvz', '.wbfs', '.nsp', '.xci',
-  '.3ds', '.cia', '.nds', '.gba', '.gbc', '.gb', '.sfc', '.smc', '.nes', '.md', '.gen',
-  '.z64', '.n64', '.v64', '.pbp', '.cso', '.gcm', '.gcz', '.wad', '.elf', '.dol', '.zip', '.7z']);
+  if (item.emulatorPath) return item.emulatorPath; // ROM from an earlier version
+  const legacy = store.emulators.find(e => !e.systemId && e.system === item.system);
+  return legacy ? legacy.exe : null;
+}
 
 // ---------------------------------------------------------------- IPC: library
 ipcMain.handle('store:get', () => store);
@@ -98,7 +120,7 @@ ipcMain.handle('item:addExe', async () => {
   const filePath = res.filePaths[0];
   const icon = await fileIconDataUrl(filePath);
   const item = {
-    id: newId(), type: 'exe', name: prettyName(filePath), path: filePath,
+    id: newId(), type: 'exe', name: detect.prettyName(filePath), path: filePath,
     cover: icon, originalCover: icon, favorite: false, lastPlayed: 0
   };
   store.items.push(item); saveStore();
@@ -147,13 +169,25 @@ ipcMain.handle('item:launch', async (_e, id) => {
     if (item.type === 'steam') {
       await shell.openExternal('steam://rungameid/' + item.steamAppId);
     } else if (item.type === 'rom') {
-      if (!item.emulatorPath || !fs.existsSync(item.emulatorPath)) {
-        return { ok: false, error: 'Emulador não encontrado: ' + (item.emulatorPath || '(nenhum)') };
+      const emulatorPath = emulatorFor(item);
+      const sys = markCatalogById(item.systemId);
+      if (!emulatorPath) {
+        return { ok: false, needsEmulator: item.systemId || null,
+          error: 'Falta escolher o emulador de ' + (sys ? sys.short : item.system || 'emulador') +
+            (sys ? ' (sugerido: ' + sys.emulator + ')' : '') + '.' };
       }
-      const child = spawn(item.emulatorPath, [item.path], {
+      if (!fs.existsSync(emulatorPath)) {
+        return { ok: false, needsEmulator: item.systemId || null,
+          error: 'Emulador não encontrado: ' + emulatorPath };
+      }
+      if (!fs.existsSync(item.path)) {
+        return { ok: false, error: 'Jogo não encontrado: ' + item.path };
+      }
+      const child = spawn(emulatorPath, detect.launchArgs(emulatorPath, item.path), {
         detached: true, stdio: 'ignore',
-        cwd: path.dirname(item.emulatorPath)
+        cwd: path.dirname(emulatorPath)
       });
+      child.on('error', () => { /* the toast already reported the launch */ });
       child.unref();
     } else {
       const err = await shell.openPath(item.path);
@@ -258,10 +292,13 @@ ipcMain.handle('steam:add', (_e, games) => {
   return added;
 });
 
-// ---------------------------------------------------------------- IPC: emulators / ROMs
-ipcMain.handle('emu:add', async (_e, system) => {
+// ---------------------------------------------------------------- IPC: emulators
+/* Choose (once) the emulator .exe for a catalog system. */
+ipcMain.handle('emu:choose', async (_e, systemId) => {
+  const sys = markCatalogById(systemId);
+  if (!sys) return null;
   const res = await dialog.showOpenDialog(win, {
-    title: 'Escolher o emulador' + (system ? ' de ' + system : ''),
+    title: 'Emulador de ' + sys.short + ' (sugerido: ' + sys.emulator + ')',
     properties: ['openFile'],
     filters: [
       { name: 'Executável', extensions: process.platform === 'win32' ? ['exe'] : ['*'] },
@@ -269,44 +306,145 @@ ipcMain.handle('emu:add', async (_e, system) => {
     ]
   });
   if (res.canceled || !res.filePaths.length) return null;
-  const exe = res.filePaths[0];
-  const entry = { system: system || prettyName(exe), exe };
-  store.emulators = store.emulators.filter(e => e.system !== entry.system);
+  const entry = { systemId: sys.id, system: sys.short, exe: res.filePaths[0] };
+  store.emulators = store.emulators.filter(e => e.systemId !== sys.id);
   store.emulators.push(entry);
   saveStore();
   return entry;
 });
 
-ipcMain.handle('emu:remove', (_e, system) => {
-  store.emulators = store.emulators.filter(e => e.system !== system);
+ipcMain.handle('emu:remove', (_e, systemId, system) => {
+  store.emulators = store.emulators.filter(e =>
+    systemId ? e.systemId !== systemId : !(!e.systemId && e.system === system));
   saveStore();
   return true;
 });
 
-ipcMain.handle('rom:addFolder', async (_e, system, emulatorPath) => {
+// ---------------------------------------------------------------- IPC: ROMs
+/* Step 1: pick the folder and detect the systems (saving nothing). */
+ipcMain.handle('rom:scanFolder', async () => {
   const res = await dialog.showOpenDialog(win, {
-    title: 'Pasta de ROMs' + (system ? ' (' + system + ')' : ''),
+    title: 'Pasta de ROMs (pode ter subpastas por sistema)',
     properties: ['openDirectory']
   });
   if (res.canceled || !res.filePaths.length) return null;
   const folder = res.filePaths[0];
+  let entries;
+  try { entries = detect.scanRomFolder(folder); }
+  catch (e) { return { folder, error: String(e.message || e), entries: [] }; }
+  const existing = new Set(store.items.filter(i => i.type === 'rom').map(i => i.path));
+  for (const entry of entries) entry.already = existing.has(entry.path);
+  return { folder, entries };
+});
+
+/* Step 2: save the detected games. choices: {ext: systemId} for the
+ * ambiguous ones the user decided; with no choice, ambiguous ones stay out. */
+ipcMain.handle('rom:commit', (_e, entries, choices) => {
   const added = [];
-  let files = [];
-  try { files = fs.readdirSync(folder, { withFileTypes: true }); } catch (e) { return { added: 0, error: String(e.message || e) }; }
-  for (const f of files) {
-    if (!f.isFile()) continue;
-    const ext = path.extname(f.name).toLowerCase();
-    if (!ROM_EXTS.has(ext)) continue;
-    if (/bios/i.test(f.name)) continue;
-    const full = path.join(folder, f.name);
-    if (store.items.some(i => i.type === 'rom' && i.path === full)) continue;
+  let skippedAmbiguous = 0;
+  for (const entry of entries || []) {
+    if (!entry || typeof entry.path !== 'string') continue;
+    const systemId = entry.systemId || (choices && choices[entry.ext]) || null;
+    const sys = markCatalogById(systemId);
+    if (!sys) { skippedAmbiguous++; continue; }
+    if (entry.candidates && entry.candidates.length &&
+        !entry.candidates.includes(systemId)) continue;
+    if (detect.isSkippableFile(path.basename(entry.path))) continue;
+    if (!entry.isFolder && !sys.exts.includes(entry.ext)) continue;
+    if (!fs.existsSync(entry.path)) continue;
+    if (store.items.some(i => i.type === 'rom' && i.path === entry.path)) continue;
     const item = {
-      id: newId(), type: 'rom', name: prettyName(f.name), path: full,
-      system: system || 'Emulador', emulatorPath: emulatorPath || '',
-      cover: null, originalCover: null, favorite: false, lastPlayed: 0
+      id: newId(), type: 'rom', name: entry.name || detect.prettyName(entry.path),
+      rawName: entry.rawName || entry.name || '',
+      path: entry.path, systemId: sys.id, system: sys.short,
+      cover: null, originalCover: null, coverChecked: false,
+      favorite: false, lastPlayed: 0
     };
     store.items.push(item); added.push(item);
   }
   saveStore();
-  return { added: added.length, folder };
+  return { added, skippedAmbiguous };
+});
+
+/* Fix the system of a game already in the grid (game menu). */
+ipcMain.handle('rom:setSystem', (_e, id, systemId) => {
+  const item = store.items.find(i => i.id === id);
+  const sys = markCatalogById(systemId);
+  if (!item || !sys) return null;
+  const wasOriginal = !item.cover || item.cover === item.originalCover;
+  item.systemId = sys.id;
+  item.system = sys.short;
+  item.originalCover = null;
+  item.coverChecked = false;
+  if (wasOriginal) item.cover = null;
+  saveStore();
+  return item;
+});
+
+// ---------------------------------------------------------------- IPC: Libretro covers
+const coverIndexCache = new Map(); // systemId -> {at, names}
+const COVER_INDEX_TTL = 30 * 24 * 60 * 60 * 1000;
+
+async function libretroIndex(sys) {
+  const cached = coverIndexCache.get(sys.id);
+  if (cached && Date.now() - cached.at < COVER_INDEX_TTL) return cached.names;
+  const cacheFile = path.join(path.dirname(DATA_FILE), 'capas-libretro-' + sys.id + '.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    if (saved && Array.isArray(saved.names) && Date.now() - saved.at < COVER_INDEX_TTL) {
+      coverIndexCache.set(sys.id, saved);
+      return saved.names;
+    }
+  } catch (e) { /* no disk cache */ }
+  const url = 'https://thumbnails.libretro.com/' +
+    encodeURIComponent(sys.libretro) + '/Named_Boxarts/';
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error('Libretro respondeu ' + res.status);
+  const html = await res.text();
+  const names = [];
+  const re = /href="([^"]+\.png)"/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    try { names.push(decodeURIComponent(m[1])); } catch (e) { names.push(m[1]); }
+  }
+  const entry = { at: Date.now(), names };
+  coverIndexCache.set(sys.id, entry);
+  try { fs.writeFileSync(cacheFile, JSON.stringify(entry), 'utf8'); } catch (e) { /* ok */ }
+  return names;
+}
+
+/* Fetches the Libretro cover for the given games (or all without one).
+ * The found cover becomes the original cover: "restore original" still works. */
+ipcMain.handle('cover:fetchLibretro', async (_e, ids) => {
+  const targets = store.items.filter(i =>
+    i.type === 'rom' && i.systemId &&
+    (!ids || !ids.length || ids.includes(i.id)) &&
+    (!i.originalCover || (ids && ids.includes(i.id))));
+  let found = 0, checked = 0;
+  const bySystem = new Map();
+  for (const item of targets) {
+    if (!bySystem.has(item.systemId)) bySystem.set(item.systemId, []);
+    bySystem.get(item.systemId).push(item);
+  }
+  for (const [systemId, items] of bySystem) {
+    const sys = markCatalogById(systemId);
+    let names = null;
+    try { names = await libretroIndex(sys); } catch (e) { names = null; }
+    if (!names) continue; // no network: try again another time
+    for (const item of items) {
+      checked++;
+      const file = detect.matchCover(names, item.rawName || item.name, item.name);
+      item.coverChecked = true;
+      if (file) {
+        const url = 'https://thumbnails.libretro.com/' +
+          encodeURIComponent(sys.libretro) + '/Named_Boxarts/' + encodeURIComponent(file);
+        const wasOriginal = !item.cover || item.cover === item.originalCover;
+        item.originalCover = url;
+        if (wasOriginal) item.cover = url;
+        found++;
+      }
+    }
+  }
+  if (checked) saveStore();
+  return { found, checked };
 });

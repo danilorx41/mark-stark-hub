@@ -13,8 +13,8 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`) — a native Java app with no external libraries. It brings together installed apps, emulator games (PSP, PS2 and 3DS) and PC games from GameHub.
-- 🖥️ **PC / Windows** (`pc/`) — a portable Electron app. It brings together Steam games, any `.exe`/shortcut and emulators with their ROMs.
+- 📱 **Android** (`android/`, v16) — a native Java app with no external libraries. It brings together installed apps, emulator games for **18 systems** (PSP, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 🖥️ **PC / Windows** (`pc/`, v1.1.0) — a portable Electron app. It brings together Steam games, any `.exe`/shortcut and emulator games for **19 systems** — the same 18, plus **PS3** (via RPCS3).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -35,6 +35,7 @@ M.A.R.K was built in a single day, iterating version after version based on real
 5. **Trimming down:** the menus were cut back to what actually works — long-pressing a PC game shows only 7 options, and the round button went from 17 down to 9 grouped options.
 6. **Identity:** the app became **M.A.R.K**, gained the diagonal-doors splash screen with Superior Iron Man in black and white and the arc reactor icon.
 7. **PC:** the same experience was brought to Windows, detecting installed Steam games with their official cover art.
+8. **Universal emulator catalog:** PSP/PS2/3DS-only support became a **data-driven catalog** — each system is one entry (extensions, folder names, known emulators, RetroArch core, Libretro cover folder) and the app figures out the rest. Android went to 18 systems, PC to 19 (adding PS3/RPCS3).
 
 ## Features — Android
 
@@ -43,14 +44,10 @@ M.A.R.K was built in a single day, iterating version after version based on real
 - **GameHub games by name alone:** one field, one button. The game joins the grid right away; its cover art and Steam AppID are fetched automatically in the background.
 - **Launch a GameHub game directly:** via the **home screen shortcut + automatic tap on Play** (official GameHub), or via a direct intent (GameHub Lite and GameNative, which accept launching a game from another app).
 - **Teach a shortcut:** if the shortcut isn't found automatically, long-press the game → *"Ensinar atalho da tela inicial"* ("Teach home screen shortcut") and tap the shortcut once; M.A.R.K memorizes the path (including swiping to another page, the app drawer and folders) and repeats it later.
-- **PSP / PS2 / 3DS emulators:** point it at your ROM folder and the games join the grid, launching directly in the emulator. Recognized:
-  - **PSP:** PPSSPP, PPSSPP Gold/Legacy, RetroArch
-  - **PS2:** AetherSX2, NetherSX2 and variants, ARMSX2, Play!, DamonPS2, RetroArch
-  - **3DS:** Azahar, Lime3DS, Citra, Citra MMJ, Mandarine, RetroArch
-  - Plus detection by name/package and a **manual emulator** option (any app) for future emulators. BIOS files never enter as games.
-- **Cover art from the internet:** one tap downloads cover art for every game missing it — PSP/PS2/3DS from Libretro's public repository, PC from Steam — with progress, cancel and a report of titles not found. Manually chosen cover art is never overwritten.
+- **Universal emulator catalog (18 systems):** point it at a ROM folder — any folder, even a mixed one — and the games join the grid with their system identified, launching directly in the emulator. See [the catalog section](#universal-emulator-catalog) below for the systems, emulators and detection rules. BIOS/firmware files never enter as games.
+- **Cover art from the internet:** one tap downloads cover art for every game missing it — every catalog system from Libretro's public repository, PC games from Steam — with progress, cancel and a report of titles not found. Manually chosen cover art is never overwritten.
 - **Restore original cover art:** per game or for all of them at once; restored cover art won't download again over your choice.
-- **Favorites, recents, search and filters** (all / favorites / recents / PSP / PS2 / 3DS / PC / apps / shortcuts).
+- **Favorites, recents, search and filters** (all / favorites / recents / one filter per system present in the library / PC / apps / shortcuts).
 - **Installed apps** can join the grid too.
 - **Trimmed menus:** long-pressing a game shows only what's needed — *"Abrir"* (Open), *"Favoritar"* (Favorite), *"Renomear"* (Rename), *"Trocar capa"* (Change cover art), *"Voltar capa original"* (Restore original cover art), *"Remover do Hub"* (Remove from Hub) (and *"Ensinar atalho"* — Teach shortcut — on GameHub games).
 
@@ -73,9 +70,57 @@ The grid background has hand-drawn dark skins, several of them animated, under *
 - **The same animated splash screen** with the diagonal doors and the same dark cover art grid, with a settings button and a short right-click menu.
 - **Automatic Steam:** detects installed games (Windows registry + Steam library files), you check the ones you want and they join with Steam's **official cover art**, launching through the `steam://` protocol. No login, no touching your account.
 - **Any game:** add an `.exe` or a shortcut; the initial cover art is the executable's icon, and you can change the cover art or restore the original.
-- **Emulators and ROMs:** register each system's emulator (PCSX2, PPSSPP, Azahar…) and point it at the ROM folder; every ROM becomes a card and launches directly in the emulator. BIOS files are ignored.
-- **Favorites, recents, search and filters** (all / favorites / recents / Steam / PC / emulators).
+- **Universal emulator catalog (19 systems, including PS3):** point it at a ROM folder and it scans subfolders, identifies each game's system and shows a preview before saving; you pick each system's emulator once (PCSX2, PPSSPP, RPCS3, Azahar, Dolphin…) and every game launches directly in it. PS3 games in extracted folders (`PS3_GAME/USRDIR/EBOOT.BIN`) become a single card. BIOS files and companion tracks are ignored. See [the catalog section](#universal-emulator-catalog) below.
+- **Cover art from Libretro** for catalog games (tolerant title matching: region, disc number, "…, The"), with a local index cache; Steam games keep their official cover art.
+- **Favorites, recents, search and filters** (all / favorites / recents / Steam / PC / one filter per system present).
 - **Portable:** a single `.exe`, click and it opens, no installation. Data lives in a folder next to the executable (or in AppData, if it can't write there).
+
+## Universal emulator catalog
+
+Both versions are driven by a **data-driven catalog** (`Catalog.java` on Android, `catalog.js` + `detect.js` on PC): a new system is one entry — name, file extensions, folder names that identify it, known emulators (and how to launch a game in each), the RetroArch core and the Libretro cover folder — with no code scattered across the app. M.A.R.K provides no ROMs, BIOS, keys or sources; it only organizes and opens files you already have, in emulators you installed.
+
+### How detection decides
+
+1. **Unique extension** — `.sfc` is SNES, `.nds` is DS, `.gdi` is Dreamcast: decided by the file alone.
+2. **Folder name** — shared extensions (`.iso`, `.bin`, `.cue`, `.chd`, `.zip`…) belong to several systems, so the folder closest to the file decides: an `.iso` in a `PS2` folder is PS2, in a `GameCube` folder is GameCube. The longest matching name wins (`snes` beats `nes`, `gameboycolor` beats `gameboy`), and a shared extension only counts for a system it can actually belong to (a `.wbfs` in a PS2 folder is not a PS2 game).
+3. **Ask once** — an ambiguous file with no folder clue is not guessed: Android asks the system **once per folder** and applies it to all its games (or leaves them badged *"Sem sistema"* — "No system"); PC shows the ambiguous games in the preview and you choose before saving (undecided ones stay out).
+4. **Manual fix** — if detection gets it wrong, long-press (Android) or right-click (PC) a game and change its system; on Android you can also pin a different emulator for that one game. You can also pick the system explicitly when adding a folder, instead of automatic.
+
+BIOS/firmware files (`*bios*`, `scph*.bin`, `dc_boot.bin`, `prod.keys`…), companion tracks (the `.bin` next to a same-named `.cue`, `(Track NN)` files) and `bios/` folders never enter the grid.
+
+### Android — 18 systems (v16)
+
+| System | Dedicated emulators recognized | RetroArch core (fallback) |
+|---|---|---|
+| PSP | PPSSPP, PPSSPP Gold/Legacy | PPSSPP |
+| PS2 | AetherSX2/NetherSX2 and variants, ARMSX2, Play!, DamonPS2 | — none (see limits) |
+| PS1 | DuckStation, ePSXe | PCSX ReARMed |
+| Nintendo 3DS | Azahar, Lime3DS, Citra, Citra MMJ, Mandarine | Citra |
+| Nintendo DS | melonDS, DraStic | melonDS DS |
+| Game Boy Advance | My Boy!, Pizza Boy GBA, GBA.emu | mGBA |
+| Game Boy Color / Game Boy | My OldBoy!, Pizza Boy GBC, GBC.emu | Gambatte |
+| SNES | Snes9x EX+ | Snes9x |
+| NES | NES.emu | FCEUmm |
+| Nintendo 64 | M64Plus FZ, Mupen64Plus AE | Mupen64Plus-Next |
+| GameCube / Wii | Dolphin, Dolphin MMJR/MMJR2 | — none (see limits) |
+| Mega Drive / Genesis | MD.emu | Genesis Plus GX |
+| Sega 32X | — none | **PicoDrive only** |
+| Master System | MD.emu | Genesis Plus GX |
+| Sega Saturn | Yaba Sanshiro 2 (Pro) | YabaSanshiro |
+| Sega Dreamcast | Flycast | Flycast |
+
+Launching prefers the system's **dedicated emulator** if installed (each with its own launch mode: `bootPath` for AetherSX2/NetherSX2, `GamePath` for Azahar/Citra, `AutoStartFile` for Dolphin, the EX Plus Alpha family extra, PPSSPP's args…), then **RetroArch with the right core** (the `ROM` + `LIBRETRO` intent), then a message saying what to install. Unknown emulators are also recognized by name/package heuristics, and there is a **manual emulator** option (any app) for future emulators. If the RetroArch core isn't downloaded yet, M.A.R.K warns with the exact core name instead of leaving you on a black screen.
+
+### PC — 19 systems (v1.1.0)
+
+The same 18, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.iso`). The catalog suggests an emulator per system — PPSSPP, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG (N64), Snes9x, Mesen (NES), mGBA, Dolphin (GameCube/Wii), BlastEm (Mega Drive), ares (32X/Master System/Saturn), Flycast — but **you** choose the actual `.exe` once per system (or on a game's first launch). The game is passed as a plain argument, with only known, reliable flags: Dolphin gets `-b -e <file>`; RPCS3 gets the game folder/`EBOOT.BIN`/`.iso` as a plain argument. Old data keeps working: a hand-written system name that matches the catalog becomes its `systemId`; one that doesn't (e.g. Switch) stays in the grid launching through its registered emulator, but doesn't join new scans.
+
+### Honest limits of the catalog
+
+- **PS3 does not run on Android.** A PS3 folder on the phone produces an explanation (play it on PC with RPCS3) and does not enter the library.
+- **PS2, GameCube and Wii have no RetroArch fallback on Android** — RetroArch's PS2 core (LRPS2) is x86_64-only and there is no reliable Android core for GameCube/Wii either, so those systems need their dedicated emulator (ARMSX2/NetherSX2…, Dolphin). The app says so instead of promising what doesn't run.
+- **32X on Android is RetroArch + PicoDrive only** — no reliable dedicated emulator was confirmed (MD.emu does not run 32X).
+- Detection is extension + folder name, not file-content inspection: a mislabeled folder can mislabel its games — that's what the manual fix is for.
 
 ## How it works under the hood
 
@@ -87,7 +132,7 @@ The grid background has hand-drawn dark skins, several of them animated, under *
 
 ### PC
 
-- **Electron**, native window. Steam detection only reads local files from the Steam installation (registry, `libraryfolders.vdf` and `appmanifest_*.acf`). Internet is only used to download Steam's official cover art.
+- **Electron**, native window. Steam detection only reads local files from the Steam installation (registry, `libraryfolders.vdf` and `appmanifest_*.acf`). ROM detection is pure logic in `detect.js` (no Electron), testable outside the app. Internet is only used to download cover art (Steam's official art and Libretro's), when you ask.
 - **Local data:** a JSON file with the library, next to the portable `.exe` or in AppData. No account, no telemetry, no ads.
 
 ## How to install
@@ -133,6 +178,7 @@ npx electron-builder --win portable --x64   # builds the portable .exe in pc/dis
 - The game's shortcut needs to exist on the home screen for the main route to work in the official GameHub; without a shortcut, M.A.R.K tries a fallback route inside GameHub, which is less reliable.
 - The PC version was built and tested in a development environment; Steam detection, `.exe` icons and launching games/emulators depend on real Windows and may vary.
 - Cover art from the internet depends on Libretro's public repositories and Steam's CDN; not every game has cover art there.
+- Emulator launching depends on each emulator's intent/argument interface staying as it is; a future emulator update can break a launch mode until the catalog entry is adjusted.
 - The splash screen artwork is a fan tribute, cropped from a comic book cover; the rights to the artwork and characters belong to their respective owners. This project is not affiliated with Marvel, Valve/Steam, GameSir/GameHub or the emulators mentioned.
 - ROMs, games and accounts are yours: M.A.R.K only organizes and launches what's already on your device/PC. It doesn't download games.
 
@@ -147,7 +193,7 @@ npx electron-builder --win portable --x64   # builds the portable .exe in pc/dis
 
 ```
 ├── android/   # Android app (native Java) — src/, res/, AndroidManifest.xml, build.sh
-├── pc/        # PC app (Electron) — main.js, preload.js, renderer/, assets/
+├── pc/        # PC app (Electron) — main.js, catalog.js, detect.js, preload.js, renderer/, assets/
 ├── docs/      # images for this page
 ├── LICENSE    # MIT
 └── README.md  # you are here
