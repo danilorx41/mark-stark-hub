@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>M.A.R.K</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #0b0b0d; color: #ececf1;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    overflow: hidden; user-select: none;
+  }
+  /* ---------------- splash ---------------- */
+  #splash { position: fixed; inset: 0; z-index: 100; background: #000; cursor: pointer;
+    transition: opacity .72s ease; }
+  #splash.fade-out { opacity: 0; pointer-events: none; }
+  #splash .ambient { position: absolute; inset: -6%;
+    background: url("../assets/splash_art.jpg") center/cover no-repeat;
+    filter: blur(38px) brightness(.32) grayscale(1); }
+  #splash .art { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #splash .art img { height: 100%; max-width: 100%; object-fit: contain;
+    animation: kenburns 3.2s ease-out forwards; }
+  @keyframes kenburns { from { transform: scale(1.07); } to { transform: scale(1.0); } }
+  #splash .shade { position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,.72) 0%, transparent 26%, transparent 74%, rgba(0,0,0,.78) 100%); }
+  #splash .title { position: absolute; top: 5.5%; left: 0; right: 0; text-align: center;
+    font-size: clamp(38px, 7.2vw, 92px); font-weight: 800; letter-spacing: .34em; text-indent: .34em;
+    color: #fff; text-shadow: 0 2px 26px rgba(0,0,0,.9);
+    opacity: 0; animation: titlein .9s cubic-bezier(.2,.7,.2,1) 1.25s forwards; }
+  #splash .title::after { content: ""; display: block; height: 2px; width: 0; margin: 14px auto 0;
+    background: linear-gradient(90deg, transparent, #dfe6ee, transparent);
+    animation: lineopen .8s ease 1.55s forwards; }
+  @keyframes titlein { from { opacity: 0; transform: translateY(18px); letter-spacing: .52em; }
+                       to   { opacity: 1; transform: translateY(0);    letter-spacing: .34em; } }
+  @keyframes lineopen { to { width: min(520px, 62vw); } }
+  #splash .mark { position: absolute; bottom: 5%; left: 0; right: 0; text-align: center;
+    font-size: clamp(15px, 2vw, 24px); letter-spacing: .62em; text-indent: .62em; color: #cfd4dd;
+    opacity: 0; animation: fadein .7s ease 1.8s forwards; }
+  @keyframes fadein { to { opacity: 1; } }
+  .door { position: absolute; inset: 0; z-index: 3;
+    background:
+      repeating-linear-gradient(115deg, rgba(255,255,255,.022) 0 2px, transparent 2px 7px),
+      linear-gradient(135deg, #26282e 0%, #17181c 55%, #101114 100%);
+    animation-duration: 1.35s; animation-delay: .45s;
+    animation-timing-function: cubic-bezier(.72,0,.18,1); animation-fill-mode: forwards; }
+  .door.left  { clip-path: polygon(0 0, 68% 0, 32% 100%, 0 100%); animation-name: doorleft; }
+  .door.right { clip-path: polygon(68% 0, 100% 0, 100% 100%, 32% 100%); animation-name: doorright;
+    background:
+      repeating-linear-gradient(115deg, rgba(255,255,255,.022) 0 2px, transparent 2px 7px),
+      linear-gradient(315deg, #26282e 0%, #17181c 55%, #101114 100%); }
+  @keyframes doorleft  { to { transform: translate(-104%, 14%); } }
+  @keyframes doorright { to { transform: translate(104%, -14%); } }
+  #splash .seam { position: absolute; z-index: 4; left: 50%; top: -12%; height: 124%; width: 2px;
+    background: linear-gradient(180deg, transparent, #e8f2ff 30%, #bfe0ff 50%, #e8f2ff 70%, transparent);
+    box-shadow: 0 0 18px 3px rgba(160,205,255,.75);
+    transform: translateX(-50%) rotate(16.5deg); transform-origin: center;
+    opacity: 0; animation: seam .85s ease .05s forwards; }
+  @keyframes seam { 0% { opacity: 0; } 45% { opacity: 1; } 100% { opacity: 0; } }
+  #splash .reactor { position: absolute; z-index: 5; left: 50%; top: 50%;
+    width: 74px; height: 74px; transform: translate(-50%,-50%);
+    border: 5px solid #f2f4f8; border-radius: 50%;
+    box-shadow: 0 0 26px rgba(190,220,255,.85), inset 0 0 18px rgba(190,220,255,.55);
+    animation: reactor 1.05s ease forwards; }
+  #splash .reactor::after { content: ""; position: absolute; left: 50%; top: 50%;
+    width: 15px; height: 15px; border-radius: 50%; background: #fff;
+    transform: translate(-50%,-50%); box-shadow: 0 0 16px #cfe6ff; }
+  @keyframes reactor { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.8); }
+                       35% { opacity: 1; transform: translate(-50%,-50%) scale(1.06); }
+                       70% { opacity: 1; }
+                       100% { opacity: 0; transform: translate(-50%,-50%) scale(1.25); } }
+  /* ---------------- grid ---------------- */
+  #app { height: 100%; display: flex; flex-direction: column; }
+  #topbar { display: none; padding: 14px 20px 4px; gap: 12px; align-items: center; }
+  #topbar.open { display: flex; }
+  #search { flex: 1; max-width: 460px; background: #1b1c20; border: 1px solid #33353d;
+    border-radius: 10px; color: #fff; padding: 10px 14px; font-size: 15px; outline: none; }
+  #gridwrap { flex: 1; overflow-y: auto; padding: 22px 26px 90px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 22px 18px; }
+  .card { cursor: pointer; }
+  .cover { position: relative; aspect-ratio: 2/3; border-radius: 12px; overflow: hidden;
+    background: linear-gradient(160deg, #23242a, #141519); border: 1px solid #2c2e35;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+  .card:hover .cover { transform: translateY(-4px) scale(1.02); border-color: #565b68;
+    box-shadow: 0 14px 34px rgba(0,0,0,.55); }
+  .cover img { width: 100%; height: 100%; object-fit: cover; }
+  .cover img.icon { width: 46%; height: auto; object-fit: contain;
+    filter: drop-shadow(0 8px 18px rgba(0,0,0,.6)); }
+  .cover .initial { font-size: 64px; font-weight: 800; color: #4a4e59; }
+  .badge { position: absolute; top: 8px; left: 8px; background: rgba(8,8,10,.78);
+    border: 1px solid rgba(255,255,255,.16); color: #d7dbe3; font-size: 11px;
+    padding: 3px 8px; border-radius: 999px; letter-spacing: .04em; }
+  .fav { position: absolute; top: 6px; right: 10px; color: #ffd75e; font-size: 19px;
+    text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+  .name { margin-top: 9px; font-size: 14.5px; text-align: center; color: #dfe2e9;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #empty { text-align: center; color: #8b909c; margin-top: 16vh; font-size: 17px; line-height: 1.7; }
+  /* ---------------- floating ball / menus ---------------- */
+  #ball { position: fixed; right: 22px; bottom: 22px; z-index: 40; width: 52px; height: 52px;
+    border-radius: 50%; border: 1px solid #454954; cursor: pointer;
+    background: radial-gradient(circle at 35% 32%, #3a3d46, #17181c 72%);
+    color: #fff; font-size: 21px; box-shadow: 0 10px 26px rgba(0,0,0,.6); }
+  #ball:hover { border-color: #7c8292; }
+  .menu { position: fixed; z-index: 50; min-width: 252px; background: #1d1e23;
+    border: 1px solid #383b44; border-radius: 14px; padding: 7px;
+    box-shadow: 0 20px 50px rgba(0,0,0,.65); }
+  .menu h4 { padding: 9px 12px 7px; font-size: 13px; color: #9aa0ad; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+  .menu button { display: block; width: 100%; text-align: left; background: none; border: 0;
+    color: #ececf1; font-size: 15px; padding: 10px 12px; border-radius: 9px; cursor: pointer; }
+  .menu button:hover { background: #2b2d34; }
+  .menu button.danger { color: #ff8f8f; }
+  /* ---------------- modal / toast ---------------- */
+  #modalback { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.62);
+    display: none; align-items: center; justify-content: center; }
+  #modalback.open { display: flex; }
+  #modal { background: #1d1e23; border: 1px solid #383b44; border-radius: 16px;
+    width: min(560px, 92vw); max-height: 86vh; display: flex; flex-direction: column;
+    box-shadow: 0 26px 70px rgba(0,0,0,.7); }
+  #modal h3 { padding: 18px 22px 6px; font-size: 18px; }
+  #modalbody { padding: 10px 22px; overflow-y: auto; font-size: 15px; line-height: 1.55; color: #cfd3dc; }
+  #modalbody input[type=text] { width: 100%; background: #141519; border: 1px solid #383b44;
+    border-radius: 10px; color: #fff; padding: 11px 13px; font-size: 15px; outline: none; }
+  #modalbody label.row { display: flex; gap: 11px; align-items: center; padding: 9px 8px;
+    border-radius: 9px; cursor: pointer; }
+  #modalbody label.row:hover { background: #26272e; }
+  #modalbody .muted { color: #8b909c; font-size: 13.5px; }
+  #modalfoot { padding: 14px 22px 18px; display: flex; gap: 10px; justify-content: flex-end; }
+  .btn { border: 1px solid #454954; background: #26272e; color: #fff; border-radius: 10px;
+    padding: 10px 18px; font-size: 15px; cursor: pointer; }
+  .btn.primary { background: #e8ebf1; color: #111216; border-color: #e8ebf1; font-weight: 700; }
+  .btn:hover { filter: brightness(1.12); }
+  #toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%) translateY(16px);
+    z-index: 80; background: #23242b; border: 1px solid #454954; color: #fff;
+    padding: 12px 20px; border-radius: 999px; font-size: 15px; opacity: 0; pointer-events: none;
+    transition: opacity .25s ease, transform .25s ease; max-width: 88vw; text-align: center; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  ::-webkit-scrollbar { width: 11px; }
+  ::-webkit-scrollbar-thumb { background: #33353d; border-radius: 8px; border: 3px solid #0b0b0d; }
+</style>
+</head>
+<body>
+  <div id="splash" title="Clique para pular">
+    <div class="ambient"></div>
+    <div class="art"><img src="../assets/splash_art.jpg" alt=""></div>
+    <div class="shade"></div>
+    <div class="title">STARK HUB</div>
+    <div class="mark">M.A.R.K</div>
+    <div class="door left"></div>
+    <div class="door right"></div>
+    <div class="seam"></div>
+    <div class="reactor"></div>
+  </div>
+
+  <div id="app">
+    <div id="topbar"><input id="search" type="text" placeholder="Buscar jogo..."></div>
+    <div id="gridwrap">
+      <div id="grid"></div>
+      <div id="empty" style="display:none">
+        Nenhum jogo aqui ainda, senhor Stark.<br>
+        Toque na bolinha no canto e adicione jogos da Steam, um .exe ou uma pasta de ROMs.
+      </div>
+    </div>
+  </div>
+
+  <button id="ball" title="Menu">⚙</button>
+  <div id="modalback"><div id="modal">
+    <h3 id="modaltitle"></h3>
+    <div id="modalbody"></div>
+    <div id="modalfoot"></div>
+  </div></div>
+  <div id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

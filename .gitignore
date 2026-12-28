@@ -1,0 +1,33 @@
+# Binários e releases (ficam fora do repositório)
+*.apk
+*.aab
+*.exe
+*.msi
+*.dmg
+*.AppImage
+
+# Chaves de assinatura e segredos — NUNCA commitar
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+.env
+.env.*
+
+# Android
+android/build/
+*.class
+*.dex
+
+# PC / Electron
+pc/node_modules/
+pc/dist/
+pc/M.A.R.K-dados/
+
+# Sistema e editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

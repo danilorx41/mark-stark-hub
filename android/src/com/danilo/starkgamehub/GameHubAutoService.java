@@ -1,0 +1,3810 @@
+package com.danilo.starkgamehub;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.Normalizer;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * GameHub automatic opening.
+ *
+ * It only acts when the user taps a GameHub game in M.A.R.K (or asks to
+ * teach) and only on the home screen (launcher) and in GameHub.
+ * Main route: go to the home screen and tap the shortcut GameHub itself
+ * created for the game ("Add to Desktop"). In v11 the chain does not
+ * stop there: the shortcut usually opens GameHub on the game screen, so
+ * the service stays armed, looks for the Play button and taps it so the
+ * game starts. If the shortcut is not found, the fallback is to open
+ * GameHub, replay the learned path or look for the game by name and tap
+ * Play. In teach mode, it records the user's taps on the home-screen
+ * shortcut or inside GameHub. It does not read other apps and does not
+ * send anything off the phone; paths and diagnostics stay on the device.
+ */
+public class GameHubAutoService extends AccessibilityService {
+
+    private static final String PREFS = "gamehub_auto";
+    private static final String KEY_NAME = "pending_name";
+    private static final String KEY_APP_ID = "pending_app_id";
+    private static final String KEY_PKG = "pending_pkg";
+    private static final String KEY_MODE = "pending_mode";
+    private static final String KEY_UNTIL = "pending_until";
+    private static final String KEY_ARMED_AT = "pending_armed_at";
+    private static final String KEY_WAITING_ACTIVATION = "waiting_activation";
+    private static final String KEY_DIAG = "last_diagnostic";
+    private static final String KEY_OFFER_NAME = "offer_name";
+    private static final String KEY_OFFER_APP_ID = "offer_app_id";
+    private static final String KEY_OFFER_PKG = "offer_pkg";
+    private static final String KEY_OFFER_AT = "offer_at";
+    private static final String KEY_TEACH_RESULT = "teach_result";
+    private static final String KEY_TEACH_RESULT_AT = "teach_result_at";
+    private static final String KEY_USE_HOME = "pending_use_home";
+    private static final String KEY_TEACH_HOME = "pending_teach_home";
+
+    static final String MODE_AUTO = "auto";
+    static final String MODE_TEACH = "teach";
+
+    // v9: short timings. With a learned path the goal is to get into the game
+    // in a few seconds; the generic automation also got smaller
+    // caps (v8 waited for a stable screen for up to 7-12s, 2.8s per learned
+    // step and fell back to a search of up to 45s).
+    private static final long ACTIVE_TIMEOUT_MS = 30000L;
+    private static final long HOME_ROUTE_TIMEOUT_MS = 8000L;
+    // v11: after the shortcut, wait for the Play button to appear in GameHub.
+    private static final long CHAIN_PLAY_WAIT_MS = 15000L;
+    private static final long CHAIN_PLAY_RETRY_MS = 2500L;
+    private static final long LEARNED_BUDGET_MS = 7500L;
+    private static final long LEARNED_QUICK_FALLBACK_MS = 4000L;
+    private static final long TEACH_TIMEOUT_MS = 120000L;
+    private static final long ACTIVATION_TIMEOUT_MS = 120000L;
+    private static final long CHECK_EVERY_MS = 300L;
+    private static final long ACTION_THROTTLE_MS = 550L;
+    private static final int MAX_NODES = 3000;
+    private static final int MAX_LEARNED_STEPS = 6;
+
+    private static volatile boolean running = false;
+    private static volatile GameHubAutoService instance = null;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable checker = new Runnable() {
+        @Override public void run() { checkNow(); }
+    };
+
+    private String pendingName = "";
+    private String pendingAppId = "";
+    private String pendingMode = MODE_AUTO;
+    private String pendingNormalized = "";
+    private final Set<String> targetPackages = new HashSet<String>();
+    private final List<String> targetPackageOrder = new ArrayList<String>();
+    private boolean useHomeShortcut = true;
+    private boolean teachHome = false;
+
+    // Home-screen shortcut route (v10, main).
+    private static final int ROUTE_HOME = 0;
+    private static final int ROUTE_GAMEHUB = 1;
+    private int route = ROUTE_GAMEHUB;
+    private long routeStartedAt = 0L;
+    private long gameHubRouteStartedAt = 0L;
+    private boolean homeActionSent = false;
+    private long homeFirstSeenAt = 0L;
+    private int homePagesSwiped = 0;
+    private long homeLastActionAt = 0L;
+    private String homePageSignature = "";
+    private boolean homeSignatureRepeated = false;
+    private boolean homeDrawerTried = false;
+    private int homeSearchStage = 0; // 0 no, 1 drawer, 2 field, 3 done
+    private long homeSearchStageAt = 0L;
+    private boolean homeTapped = false;
+    private long homeTappedAt = 0L;
+    private int homeTapRetries = 0;
+    private String homeTappedLabel = "";
+    private String homeSignatureBeforeTap = "";
+    private String lastForegroundPkg = "";
+    private String cachedDefaultHomePkg = null;
+    private long cachedDefaultHomeAt = 0L;
+    private final List<LearnedStep> homeSteps = new ArrayList<LearnedStep>();
+    private boolean homeLearnedTried = false;
+    private int homeLearnedIndex = 0;
+    private boolean homeLearnedAwaiting = false;
+    private long homeLearnedTappedAt = 0L;
+    private String homeLearnedSignatureBefore = "";
+    private boolean homeLearnedFailed = false;
+
+    // Shortcut -> GameHub -> Play chain (v11).
+    private boolean chainFromShortcut = false;
+    private long chainStartedAt = 0L;
+    private long chainGameHubFirstSeenAt = 0L;
+    private int chainPlayTaps = 0;
+    private long chainPlayTappedAt = 0L;
+    private String chainSignatureBeforePlay = "";
+    private boolean chainLearnedPlayTried = false;
+    private boolean chainScreenLogged = false;
+
+    // Floating badge "Opening ..." during the automatic opening.
+    private TextView badgeView = null;
+    private boolean badgeShown = false;
+    private String badgeText = "";
+    private long deadline = 0L;
+    private long loadedUntil = 0L;
+    private boolean checking = false;
+
+    // State of the current attempt.
+    private long attemptStartedAt = 0L;
+    private long firstWindowAt = 0L;
+    private long stableSince = 0L;
+    private String lastSignature = "";
+    private boolean initialWaitDone = false;
+    private long lastActionAt = 0L;
+    private long gameClickedAt = 0L;
+    private boolean clickedGame = false;
+    private int verticalScrolls = 0;
+    private int horizontalScrolls = 0;
+    private int detailScrolls = 0;
+    private final Set<String> tabsTried = new HashSet<String>();
+    private int searchStage = 0; // 0 not tried, 1 opened search, 2 text entered, 3 done
+    private long searchStageAt = 0L;
+    private long exhaustedSince = 0L;
+    private boolean diagStarted = false;
+    private final List<String> diagLines = new ArrayList<String>();
+
+    // Learned path (replay).
+    private final List<LearnedStep> learnedSteps = new ArrayList<LearnedStep>();
+    private int learnedIndex = 0;
+    private long learnedStepStartedAt = 0L;
+    private boolean learnedFailed = false;
+    private boolean learnedDone = false;
+    private boolean learnedAwaitingChange = false;
+    private String learnedSignatureBefore = "";
+    private long learnedTappedAt = 0L;
+    private long learnedFailedAt = 0L;
+    private long armedAt = 0L;
+    private int learnedRetries = 0;
+    private boolean learnedTriedLabel = false;
+    private boolean learnedOrientationWaitLogged = false;
+
+    // Teach-mode recording.
+    private final List<LearnedStep> recording = new ArrayList<LearnedStep>();
+    private long lastRecordedAt = 0L;
+    private String lastRecordedSignature = "";
+    private boolean teachToastShown = false;
+
+    // Teaching by tap capture (accessibility overlay).
+    private WindowManager windowManager = null;
+    private View teachCaptureView = null;
+    private LinearLayout teachPanelView = null;
+    private TextView teachPanelText = null;
+    private Button teachMoreButton = null;
+    private Button teachDoneButton = null;
+    private Button teachPageButton = null;
+    private Button teachDrawerButton = null;
+    private boolean teachOverlayShown = false;
+    private boolean teachCaptureArmed = false;
+    private boolean teachWaitingChoice = false;
+    private boolean teachReplayingTap = false;
+    private String teachSignatureBefore = "";
+    private int teachWaitPolls = 0;
+    private String teachPanelOverride = "";
+    private boolean teachGestureCancelled = false;
+    private String previousLearnedByApp = null;
+    private String previousLearnedByName = null;
+    private boolean teachSnapshotTaken = false;
+
+    private static class LearnedStep {
+        String label = "";
+        String desc = "";
+        float x = -1f;
+        float y = -1f;
+        long delayMs = 1200L;
+        boolean play = false;
+        float absX = -1f;
+        float absY = -1f;
+        int screenW = 0;
+        int screenH = 0;
+        int rotation = 0;
+        String source = "click";
+        String kind = "tap"; // tap, swipe_left, swipe_up
+    }
+
+    static boolean isRunning() {
+        return running;
+    }
+
+    // ------------------------------------------------------------ API for Main
+
+    /** Arms an opening requested by the user. */
+    static void arm(Context context, String gameName, String steamAppId,
+                    String pkg, boolean waitingActivation) {
+        arm(context, gameName, steamAppId, pkg, waitingActivation, true);
+    }
+
+    /**
+     * Arms an opening. useHomeShortcut=true (default): main route via
+     * the home-screen shortcut; the service goes to the home screen and
+     * taps the game shortcut. false: old route, inside GameHub.
+     */
+    static void arm(Context context, String gameName, String steamAppId,
+                    String pkg, boolean waitingActivation,
+                    boolean useHomeShortcut) {
+        armInternal(context, gameName, steamAppId, pkg,
+                waitingActivation, MODE_AUTO, useHomeShortcut, false);
+    }
+
+    /** Arms teach mode inside GameHub (fallback). */
+    static void armTeach(Context context, String gameName, String steamAppId,
+                         String pkg, boolean waitingActivation) {
+        armInternal(context, gameName, steamAppId, pkg,
+                waitingActivation, MODE_TEACH, true, false);
+    }
+
+    /** Arms shortcut teaching: records the tap on the home-screen shortcut. */
+    static void armTeachHome(Context context, String gameName,
+                             String steamAppId, String pkg,
+                             boolean waitingActivation) {
+        armInternal(context, gameName, steamAppId, pkg,
+                waitingActivation, MODE_TEACH, true, true);
+    }
+
+    private static void armInternal(Context context, String gameName,
+                                    String steamAppId, String pkg,
+                                    boolean waitingActivation, String mode,
+                                    boolean useHomeShortcut,
+                                    boolean teachHome) {
+        if (gameName == null || gameName.trim().isEmpty()
+                || pkg == null || pkg.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        long timeout = MODE_TEACH.equals(mode)
+                ? TEACH_TIMEOUT_MS : ACTIVE_TIMEOUT_MS;
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_NAME, gameName.trim())
+                .putString(KEY_APP_ID, steamAppId != null ? steamAppId.trim() : "")
+                .putString(KEY_PKG, pkg)
+                .putString(KEY_MODE, mode)
+                .putLong(KEY_ARMED_AT, now)
+                .putLong(KEY_UNTIL, now + (waitingActivation
+                        ? ACTIVATION_TIMEOUT_MS : timeout))
+                .putBoolean(KEY_WAITING_ACTIVATION, waitingActivation)
+                .putBoolean(KEY_USE_HOME, useHomeShortcut)
+                .putBoolean(KEY_TEACH_HOME, teachHome)
+                .apply();
+        GameHubAutoService svc = instance;
+        if (svc != null && !waitingActivation) {
+            svc.handler.post(new Runnable() {
+                @Override public void run() {
+                    svc.loadPending();
+                    svc.scheduleCheck(60L);
+                }
+            });
+        }
+    }
+
+    /** Clears only the pending request; learned paths and diagnostics stay. */
+    static void clearPending(Context context) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_NAME).remove(KEY_APP_ID).remove(KEY_PKG)
+                .remove(KEY_MODE).remove(KEY_UNTIL).remove(KEY_ARMED_AT)
+                .remove(KEY_WAITING_ACTIVATION)
+                .remove(KEY_USE_HOME).remove(KEY_TEACH_HOME)
+                .apply();
+        final GameHubAutoService svc = instance;
+        if (svc != null) {
+            svc.handler.post(new Runnable() {
+                @Override public void run() {
+                    svc.removeBadge();
+                    svc.loadPending();
+                }
+            });
+        }
+    }
+
+    private static String learnedKey(String gameName, String steamAppId) {
+        if (steamAppId != null && !steamAppId.trim().isEmpty()) {
+            return "learned_app_" + steamAppId.trim();
+        }
+        return "learned_name_" + normalize(gameName).replace(' ', '_');
+    }
+
+    private static String learnedNameKey(String gameName) {
+        return "learned_name_" + normalize(gameName).replace(' ', '_');
+    }
+
+    static boolean hasLearned(Context context, String gameName,
+                              String steamAppId) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String byApp = prefs.getString(learnedKey(gameName, steamAppId), "");
+        String byName = prefs.getString(learnedNameKey(gameName), "");
+        return (byApp != null && !byApp.isEmpty())
+                || (byName != null && !byName.isEmpty());
+    }
+
+    static void clearLearned(Context context, String gameName,
+                             String steamAppId) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(learnedKey(gameName, steamAppId))
+                .remove(learnedNameKey(gameName))
+                .apply();
+    }
+
+    private static String homeLearnedKey(String gameName, String steamAppId) {
+        if (steamAppId != null && !steamAppId.trim().isEmpty()) {
+            return "learned_home_app_" + steamAppId.trim();
+        }
+        return "learned_home_name_" + normalize(gameName).replace(' ', '_');
+    }
+
+    private static String homeLearnedNameKey(String gameName) {
+        return "learned_home_name_" + normalize(gameName).replace(' ', '_');
+    }
+
+    static boolean hasHomeLearned(Context context, String gameName,
+                                  String steamAppId) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String byApp = prefs.getString(homeLearnedKey(gameName, steamAppId), "");
+        String byName = prefs.getString(homeLearnedNameKey(gameName), "");
+        return (byApp != null && !byApp.isEmpty())
+                || (byName != null && !byName.isEmpty());
+    }
+
+    static void clearHomeLearned(Context context, String gameName,
+                                 String steamAppId) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(homeLearnedKey(gameName, steamAppId))
+                .remove(homeLearnedNameKey(gameName))
+                .apply();
+    }
+
+    static String diagnosticText(Context context) {
+        String text = context.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_DIAG, "");
+        if (text == null || text.trim().isEmpty()) {
+            return "Nenhuma abertura automática foi tentada ainda.\n\n"
+                    + "Toque num jogo do GameHub na grade e, se não abrir, "
+                    + "volte aqui: este diagnóstico mostra onde a abertura "
+                    + "parou, para você mandar para o Jarvis.";
+        }
+        return text;
+    }
+
+    /**
+     * Offer to teach after a failure, consumed once when the user
+     * returns to M.A.R.K. Returns {name, appId, package} or null.
+     */
+    static String[] consumeFailureOffer(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String name = prefs.getString(KEY_OFFER_NAME, "");
+        long at = prefs.getLong(KEY_OFFER_AT, 0L);
+        if (name == null || name.isEmpty()
+                || System.currentTimeMillis() - at > 10 * 60 * 1000L) {
+            return null;
+        }
+        String[] offer = new String[]{
+                name,
+                prefs.getString(KEY_OFFER_APP_ID, ""),
+                prefs.getString(KEY_OFFER_PKG, "")};
+        prefs.edit().remove(KEY_OFFER_NAME).remove(KEY_OFFER_APP_ID)
+                .remove(KEY_OFFER_PKG).remove(KEY_OFFER_AT).apply();
+        return offer;
+    }
+
+    /** Teach result ("ok:Name" / "fail:Name"), consumed once. */
+    static String consumeTeachResult(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String result = prefs.getString(KEY_TEACH_RESULT, "");
+        long at = prefs.getLong(KEY_TEACH_RESULT_AT, 0L);
+        if (result == null || result.isEmpty()
+                || System.currentTimeMillis() - at > 10 * 60 * 1000L) {
+            return "";
+        }
+        prefs.edit().remove(KEY_TEACH_RESULT).remove(KEY_TEACH_RESULT_AT).apply();
+        return result;
+    }
+
+    // ------------------------------------------------------------ life cycle
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        running = true;
+        instance = this;
+        loadPending();
+        if (pendingName.isEmpty()) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean waiting = prefs.getBoolean(KEY_WAITING_ACTIVATION, false);
+        if (waiting) {
+            long now = System.currentTimeMillis();
+            long timeout = MODE_TEACH.equals(pendingMode)
+                    ? TEACH_TIMEOUT_MS : ACTIVE_TIMEOUT_MS;
+            deadline = now + timeout + 15000L;
+            loadedUntil = deadline;
+            prefs.edit()
+                    .putBoolean(KEY_WAITING_ACTIVATION, false)
+                    .putLong(KEY_UNTIL, deadline)
+                    .apply();
+            resetAttempt();
+            if (MODE_TEACH.equals(pendingMode)) {
+                if (teachHome) goHomeForTeach();
+                else openTargetApp();
+            } else if (useHomeShortcut) {
+                // Shortcut route: checkNow goes to the home screen.
+                showBadge(badgeForRoute());
+            } else {
+                openTargetApp();
+            }
+        }
+        scheduleCheck(150L);
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null) return;
+        loadPending();
+        if (pendingName.isEmpty()) return;
+        CharSequence pkgCs = event.getPackageName();
+        if (pkgCs == null) return;
+        String eventPkg = pkgCs.toString();
+        boolean isTarget = targetPackages.contains(eventPkg);
+        boolean isLauncher = isLauncherPackage(eventPkg);
+        if (MODE_AUTO.equals(pendingMode)) {
+            // Shortcut tapped and left the launcher. If it opened GameHub, the
+            // chain continues: Play still has to be tapped in there.
+            // If it went to another window, the game is already opening.
+            if (route == ROUTE_HOME && homeTapped && !isLauncher
+                    && !eventPkg.equals(getPackageName())
+                    && !eventPkg.equals("com.android.systemui")
+                    && System.currentTimeMillis() - homeTappedAt > 250L) {
+                if (isTarget) {
+                    enterGameHubChain(eventPkg);
+                } else {
+                    diagTimed("Saiu da tela inicial para " + eventPkg
+                            + " depois do toque no atalho; jogo abrindo.");
+                    finishAuto(true, "");
+                }
+                return;
+            }
+            // In the chain, leaving GameHub for another window (after the
+            // shortcut or the Play tap) is the game loading: do not
+            // interfere.
+            if (route == ROUTE_GAMEHUB && chainFromShortcut
+                    && !isTarget && !isLauncher
+                    && !eventPkg.equals(getPackageName())
+                    && !eventPkg.equals("com.android.systemui")
+                    && System.currentTimeMillis() - chainStartedAt > 250L) {
+                diagTimed("Saiu do GameHub para " + eventPkg
+                        + (chainPlayTaps > 0
+                                ? " depois do toque em Jogar."
+                                : "; jogo carregando."));
+                finishAuto(true, "");
+                return;
+            }
+            // After the last learned tap (Play), leaving the GameHub window
+            // for another window is the game opening.
+            if (route == ROUTE_GAMEHUB && learnedAwaitingChange
+                    && learnedIndex >= learnedSteps.size() - 1
+                    && !isTarget && !isLauncher
+                    && !eventPkg.equals(getPackageName())
+                    && !eventPkg.equals("com.android.systemui")
+                    && System.currentTimeMillis() - learnedTappedAt > 250L) {
+                diagTimed("Saiu do GameHub para " + eventPkg
+                        + " depois do toque em Jogar.");
+                finishAuto(true, "");
+                return;
+            }
+            if (isTarget || isLauncher
+                    || eventPkg.equals(getPackageName())) {
+                scheduleCheck(120L);
+            }
+            return;
+        }
+        if (teachHome && !recording.isEmpty() && !isLauncher
+                && !eventPkg.equals(getPackageName())
+                && !eventPkg.equals("com.android.systemui")) {
+            diagTimed("Ensino do atalho: saiu da tela inicial para "
+                    + eventPkg + "; atalho aprendido.");
+            finishTeach(true, true);
+            return;
+        }
+        // Teaching: click fallback only in the right window (launcher/GameHub).
+        boolean teachWindow = teachHome ? isLauncher : isTarget;
+        if (teachWindow
+                && event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED
+                && !teachOverlayShown && !teachCaptureArmed
+                && !teachReplayingTap) {
+            recordClick(event);
+            return;
+        }
+        if (teachWindow || eventPkg.equals(getPackageName())) {
+            scheduleCheck(120L);
+        }
+    }
+
+    @Override
+    public void onInterrupt() {
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        running = false;
+        if (instance == this) instance = null;
+        handler.removeCallbacks(checker);
+        removeTeachOverlay();
+        removeBadge();
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (instance == this) instance = null;
+        handler.removeCallbacks(checker);
+        removeTeachOverlay();
+        removeBadge();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ pending request
+
+    private void loadPending() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String name = prefs.getString(KEY_NAME, "");
+        String appId = prefs.getString(KEY_APP_ID, "");
+        String pkg = prefs.getString(KEY_PKG, "");
+        String mode = prefs.getString(KEY_MODE, MODE_AUTO);
+        boolean useHome = prefs.getBoolean(KEY_USE_HOME, true);
+        boolean teachHomePref = prefs.getBoolean(KEY_TEACH_HOME, false);
+        long until = prefs.getLong(KEY_UNTIL, 0L);
+        armedAt = prefs.getLong(KEY_ARMED_AT, 0L);
+        if (name == null || name.isEmpty() || pkg == null || pkg.isEmpty()
+                || until < System.currentTimeMillis()) {
+            if (name != null && !name.isEmpty()
+                    && until < System.currentTimeMillis()
+                    && until == loadedUntil && !pendingName.isEmpty()) {
+                // Expired mid-attempt: closes with diagnostics.
+                if (MODE_TEACH.equals(pendingMode)) finishTeach(false, false);
+                else finishAuto(false, "tempo esgotado");
+            } else if (name != null && !name.isEmpty()) {
+                clearPending(this);
+            }
+            pendingName = "";
+            pendingAppId = "";
+            pendingNormalized = "";
+            targetPackages.clear();
+            targetPackageOrder.clear();
+            deadline = 0L;
+            loadedUntil = 0L;
+            removeBadge();
+            return;
+        }
+        if (!name.equals(pendingName) || !mode.equals(pendingMode)
+                || useHome != useHomeShortcut || teachHomePref != teachHome
+                || !targetPackages.contains(pkg) || until != loadedUntil) {
+            pendingName = name;
+            pendingAppId = appId != null ? appId : "";
+            pendingMode = mode;
+            useHomeShortcut = useHome;
+            teachHome = teachHomePref;
+            pendingNormalized = normalize(name);
+            targetPackages.clear();
+            targetPackageOrder.clear();
+            addTargetPackage(pkg);
+            // Known GameHub/GameNative variants: the window of
+            // any of them counts as "inside GameHub" in the fallback.
+            addTargetPackage("com.xiaoji.egggame");
+            addTargetPackage("gamehub.org");
+            addTargetPackage("gamehub.lite");
+            addTargetPackage("app.gamenative");
+            deadline = until;
+            loadedUntil = until;
+            resetAttempt();
+            loadLearnedSteps();
+            loadHomeSteps();
+            if (MODE_TEACH.equals(pendingMode) && teachHome) {
+                removeBadge();
+                goHomeForTeach();
+            }
+            if (MODE_AUTO.equals(pendingMode)) {
+                diagStart();
+                diagTimed("Rota: " + (route == ROUTE_HOME
+                        ? "atalho da tela inicial"
+                        : "dentro do GameHub (atalho desligado)")
+                        + ". Pacote do GameHub: " + pkg + ".");
+                showBadge(badgeForRoute());
+            }
+        }
+    }
+
+    private void resetAttempt() {
+        attemptStartedAt = armedAt > 0L ? armedAt
+                : System.currentTimeMillis();
+        firstWindowAt = 0L;
+        stableSince = 0L;
+        lastSignature = "";
+        initialWaitDone = false;
+        lastActionAt = 0L;
+        gameClickedAt = 0L;
+        clickedGame = false;
+        verticalScrolls = 0;
+        horizontalScrolls = 0;
+        detailScrolls = 0;
+        tabsTried.clear();
+        searchStage = 0;
+        searchStageAt = 0L;
+        exhaustedSince = 0L;
+        diagStarted = false;
+        diagLines.clear();
+        learnedIndex = 0;
+        learnedStepStartedAt = 0L;
+        learnedFailed = false;
+        learnedDone = false;
+        learnedAwaitingChange = false;
+        learnedSignatureBefore = "";
+        learnedTappedAt = 0L;
+        learnedFailedAt = 0L;
+        learnedRetries = 0;
+        learnedTriedLabel = false;
+        learnedOrientationWaitLogged = false;
+        route = MODE_AUTO.equals(pendingMode) && useHomeShortcut
+                ? ROUTE_HOME : ROUTE_GAMEHUB;
+        routeStartedAt = attemptStartedAt;
+        gameHubRouteStartedAt = route == ROUTE_GAMEHUB
+                ? attemptStartedAt : 0L;
+        homeActionSent = false;
+        homeFirstSeenAt = 0L;
+        homePagesSwiped = 0;
+        homeLastActionAt = 0L;
+        homePageSignature = "";
+        homeSignatureRepeated = false;
+        homeDrawerTried = false;
+        homeSearchStage = 0;
+        homeSearchStageAt = 0L;
+        homeTapped = false;
+        homeTappedAt = 0L;
+        homeTapRetries = 0;
+        homeTappedLabel = "";
+        homeSignatureBeforeTap = "";
+        lastForegroundPkg = "";
+        homeLearnedTried = false;
+        homeLearnedIndex = 0;
+        homeLearnedAwaiting = false;
+        homeLearnedTappedAt = 0L;
+        homeLearnedSignatureBefore = "";
+        homeLearnedFailed = false;
+        chainFromShortcut = false;
+        chainStartedAt = 0L;
+        chainGameHubFirstSeenAt = 0L;
+        chainPlayTaps = 0;
+        chainPlayTappedAt = 0L;
+        chainSignatureBeforePlay = "";
+        chainLearnedPlayTried = false;
+        chainScreenLogged = false;
+        removeTeachOverlay();
+        teachCaptureArmed = false;
+        teachWaitingChoice = false;
+        teachReplayingTap = false;
+        teachPanelOverride = "";
+        teachGestureCancelled = false;
+        teachSnapshotTaken = false;
+        previousLearnedByApp = null;
+        previousLearnedByName = null;
+        if (MODE_TEACH.equals(pendingMode)) {
+            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            previousLearnedByApp = prefs.getString(
+                    teachHome ? homeLearnedKey(pendingName, pendingAppId)
+                            : learnedKey(pendingName, pendingAppId), "");
+            previousLearnedByName = prefs.getString(
+                    teachHome ? homeLearnedNameKey(pendingName)
+                            : learnedNameKey(pendingName), "");
+            teachSnapshotTaken = true;
+        }
+        recording.clear();
+        lastRecordedAt = 0L;
+        lastRecordedSignature = "";
+        teachToastShown = false;
+    }
+
+    private void scheduleCheck(long delayMs) {
+        handler.removeCallbacks(checker);
+        handler.postDelayed(checker, delayMs);
+    }
+
+    private void addTargetPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        if (targetPackages.add(pkg)) targetPackageOrder.add(pkg);
+    }
+
+    /** Short, discreet badge, without explaining the route. */
+    private String badgeForRoute() {
+        return "Abrindo " + shortGameName() + "…";
+    }
+
+    private String shortGameName() {
+        String name = pendingName == null ? "" : pendingName.trim();
+        if (name.length() <= 18) return name;
+        String[] words = name.split("\\s+");
+        if (words.length >= 2) {
+            String two = words[0] + " " + words[1];
+            if (two.length() <= 22) return two;
+        }
+        return name.substring(0, 18).trim();
+    }
+
+    /** Goes to the home screen to teach the shortcut. */
+    private void goHomeForTeach() {
+        diagStart();
+        diagTimed("Ensino do atalho: indo para a tela inicial.");
+        boolean ok = false;
+        try {
+            ok = performGlobalAction(GLOBAL_ACTION_HOME);
+        } catch (Exception ignored) {
+        }
+        diagTimed(ok ? "Tela inicial chamada."
+                : "O sistema recusou ir para a tela inicial.");
+    }
+
+    private void openTargetApp() {
+        for (String pkg : targetPackageOrder) {
+            try {
+                Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (intent == null) continue;
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(intent);
+                diagTimed("Abriu o GameHub (" + pkg + ").");
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void showTeachToast() {
+        if (teachToastShown) return;
+        teachToastShown = true;
+        Toast.makeText(this, teachHome
+                        ? "Toque no atalho do jogo. Eu memorizo onde fica."
+                        : "Toque no jogo e depois em Jogar. "
+                                + "Eu memorizo o caminho.",
+                Toast.LENGTH_LONG).show();
+    }
+
+    // ------------------------------------------------------------ floating badge
+
+    /**
+     * Small, temporary badge ("Opening X…") so the user can see the
+     * automation is acting, without explaining the route. No tap capture.
+     */
+    private void showBadge(String text) {
+        if (text == null || text.isEmpty()) return;
+        badgeText = text;
+        WindowManager wm = windowManager();
+        if (wm == null) return;
+        try {
+            if (badgeView == null) {
+                badgeView = new TextView(this);
+                badgeView.setTextColor(Color.WHITE);
+                badgeView.setTextSize(12f);
+                badgeView.setPadding(dp(10), dp(5), dp(10), dp(5));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.argb(205, 24, 25, 30));
+                bg.setCornerRadius(dp(12));
+                badgeView.setBackground(bg);
+            }
+            badgeView.setText(text);
+            if (!badgeShown) {
+                WindowManager.LayoutParams lp =
+                        new WindowManager.LayoutParams(
+                                WindowManager.LayoutParams.WRAP_CONTENT,
+                                WindowManager.LayoutParams.WRAP_CONTENT,
+                                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                                PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                lp.y = dp(10);
+                wm.addView(badgeView, lp);
+                badgeShown = true;
+            }
+        } catch (Exception ignored) {
+            badgeShown = false;
+        }
+    }
+
+    private void removeBadge() {
+        if (!badgeShown) return;
+        badgeShown = false;
+        badgeText = "";
+        WindowManager wm = windowManager();
+        if (wm == null || badgeView == null) return;
+        try {
+            if (badgeView.getParent() != null) wm.removeView(badgeView);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ diagnostics
+
+    private void diagStart() {
+        if (diagStarted) return;
+        diagStarted = true;
+        String when = new SimpleDateFormat("dd/MM HH:mm", Locale.ROOT)
+                .format(new Date());
+        diagLines.clear();
+        diagLines.add("M.A.R.K — diagnóstico da abertura");
+        diagLines.add(when + " · jogo: " + pendingName
+                + (MODE_TEACH.equals(pendingMode)
+                        ? (teachHome ? " · ensinar atalho" : " · ensinar no GameHub")
+                        : ""));
+        saveDiagnostic();
+    }
+
+    /** Diagnostics line with the time since the tap in M.A.R.K. */
+    private void diagTimed(String line) {
+        long base = attemptStartedAt > 0L ? attemptStartedAt
+                : System.currentTimeMillis();
+        diag("[" + (System.currentTimeMillis() - base) + "ms] " + line);
+    }
+
+    private void diag(String line) {
+        diagStart();
+        if (!diagLines.isEmpty()
+                && diagLines.get(diagLines.size() - 1).equals("- " + line)) {
+            return;
+        }
+        if (diagLines.size() < 90) diagLines.add("- " + line);
+        saveDiagnostic();
+    }
+
+    private void saveDiagnostic() {
+        StringBuilder sb = new StringBuilder();
+        for (String line : diagLines) sb.append(line).append('\n');
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_DIAG, sb.toString().trim()).apply();
+    }
+
+    // ------------------------------------------------------------ end
+
+    private void clearAttemptState() {
+        removeBadge();
+        pendingName = "";
+        pendingAppId = "";
+        pendingNormalized = "";
+        targetPackages.clear();
+        targetPackageOrder.clear();
+        deadline = 0L;
+        loadedUntil = 0L;
+        handler.removeCallbacks(checker);
+        clearPending(this);
+    }
+
+    private void finishAuto(boolean success, String reason) {
+        String name = pendingName;
+        String appId = pendingAppId;
+        String pkg = targetPackageOrder.isEmpty()
+                ? "com.xiaoji.egggame" : targetPackageOrder.get(0);
+        diagTimed(success
+                ? (chainPlayTaps > 0
+                        ? "Resultado: atalho abriu o GameHub e o Stark "
+                                + "tocou em Jogar (" + chainPlayTaps
+                                + " vez(es)). O jogo deve iniciar."
+                        : chainFromShortcut
+                                ? "Resultado: saiu do GameHub depois do "
+                                        + "atalho; jogo abrindo/carregando."
+                                : homeTapped
+                                        ? "Resultado: tocou no atalho da "
+                                                + "tela inicial. O jogo "
+                                                + "deve abrir."
+                                        : "Resultado: tocou em Jogar. "
+                                                + "O jogo deve abrir.")
+                : "Resultado: não abriu sozinho (" + reason + ").");
+        if (!success && name != null && !name.isEmpty()) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_OFFER_NAME, name)
+                    .putString(KEY_OFFER_APP_ID, appId != null ? appId : "")
+                    .putString(KEY_OFFER_PKG, pkg)
+                    .putLong(KEY_OFFER_AT, System.currentTimeMillis())
+                    .apply();
+            String toastText = reason != null
+                    && reason.contains("não estar instalado")
+                    ? "Jogo não instalado no GameHub."
+                    : chainFromShortcut
+                            ? "Não achei o botão Jogar no GameHub."
+                            : "Não abriu sozinho. Volte ao M.A.R.K "
+                                    + "para ensinar.";
+            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show();
+        }
+        clearAttemptState();
+    }
+
+    private void finishTeach(boolean reachedPlay) {
+        finishTeach(reachedPlay, true);
+    }
+
+    /**
+     * Ends teaching. keep=false (cancel/timeout) restores the path that
+     * existed before, without leaving a partial path saved.
+     */
+    private void finishTeach(boolean reachedPlay, boolean keep) {
+        String name = pendingName;
+        removeTeachOverlay();
+        teachCaptureArmed = false;
+        teachWaitingChoice = false;
+        teachReplayingTap = false;
+        boolean saved = false;
+        if (keep && !recording.isEmpty()) {
+            saved = saveLearnedSteps();
+        } else if (!keep) {
+            restoreLearnedSnapshot();
+        }
+        diag("Ensinar: " + recording.size() + " passo(s) gravado(s)"
+                + (teachHome ? " no atalho da tela inicial."
+                        : reachedPlay ? ", até o botão Jogar." : ".")
+                + (saved ? " Caminho salvo neste aparelho."
+                        : keep ? " Nada foi salvo."
+                                : " Ensino cancelado/expirado; caminho "
+                                        + "anterior restaurado."));
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_TEACH_RESULT,
+                        (saved ? "ok:" : "fail:") + name)
+                .putLong(KEY_TEACH_RESULT_AT, System.currentTimeMillis())
+                .apply();
+        Toast.makeText(this, saved
+                        ? (teachHome
+                                ? "Atalho de \"" + name + "\" aprendido. "
+                                        + "Volte ao M.A.R.K e toque no jogo."
+                                : "Caminho aprendido de \"" + name
+                                        + "\". Volte ao M.A.R.K e toque no jogo.")
+                        : "Não gravei o caminho de \"" + name + "\".",
+                Toast.LENGTH_LONG).show();
+        clearAttemptState();
+    }
+
+    /** Cancel from the panel: exits without saving and without trapping the overlay. */
+    private void cancelTeach() {
+        String name = pendingName;
+        removeTeachOverlay();
+        teachCaptureArmed = false;
+        teachWaitingChoice = false;
+        teachReplayingTap = false;
+        restoreLearnedSnapshot();
+        diag("Ensinar: cancelado pelo usuário com " + recording.size()
+                + " toque(s); caminho anterior restaurado.");
+        Toast.makeText(this, "Ensino de \"" + name + "\" cancelado.",
+                Toast.LENGTH_SHORT).show();
+        clearAttemptState();
+    }
+
+    private void restoreLearnedSnapshot() {
+        if (!teachSnapshotTaken) return;
+        SharedPreferences.Editor editor =
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+        String keyApp = teachHome
+                ? homeLearnedKey(pendingName, pendingAppId)
+                : learnedKey(pendingName, pendingAppId);
+        String keyName = teachHome
+                ? homeLearnedNameKey(pendingName)
+                : learnedNameKey(pendingName);
+        if (previousLearnedByApp == null || previousLearnedByApp.isEmpty()) {
+            editor.remove(keyApp);
+        } else {
+            editor.putString(keyApp, previousLearnedByApp);
+        }
+        if (previousLearnedByName == null || previousLearnedByName.isEmpty()) {
+            editor.remove(keyName);
+        } else {
+            editor.putString(keyName, previousLearnedByName);
+        }
+        editor.apply();
+    }
+
+    // ------------------------------------------------------------ learned path
+
+    private void loadLearnedSteps() {
+        learnedSteps.clear();
+        if (MODE_TEACH.equals(pendingMode)) return;
+        loadStepsInto(learnedSteps,
+                learnedKey(pendingName, pendingAppId),
+                learnedNameKey(pendingName));
+    }
+
+    private void loadHomeSteps() {
+        homeSteps.clear();
+        if (MODE_TEACH.equals(pendingMode)) return;
+        loadStepsInto(homeSteps,
+                homeLearnedKey(pendingName, pendingAppId),
+                homeLearnedNameKey(pendingName));
+    }
+
+    private void loadStepsInto(List<LearnedStep> out,
+                               String keyApp, String keyName) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String json = prefs.getString(keyApp, "");
+        if (json == null || json.isEmpty()) {
+            json = prefs.getString(keyName, "");
+        }
+        if (json == null || json.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length() && i < MAX_LEARNED_STEPS; i++) {
+                JSONObject o = arr.getJSONObject(i);
+                LearnedStep step = new LearnedStep();
+                step.label = o.optString("label", "");
+                step.desc = o.optString("desc", "");
+                step.x = (float) o.optDouble("x", -1);
+                step.y = (float) o.optDouble("y", -1);
+                step.delayMs = o.optLong("delay", 1200L);
+                step.play = o.optBoolean("play", false);
+                step.absX = (float) o.optDouble("absX", -1);
+                step.absY = (float) o.optDouble("absY", -1);
+                step.screenW = o.optInt("screenW", 0);
+                step.screenH = o.optInt("screenH", 0);
+                step.rotation = o.optInt("rotation", 0);
+                step.source = o.optString("source", "click");
+                step.kind = o.optString("kind", "tap");
+                out.add(step);
+            }
+        } catch (Exception ignored) {
+            out.clear();
+        }
+    }
+
+    private boolean saveLearnedSteps() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (LearnedStep step : recording) {
+                JSONObject o = new JSONObject();
+                o.put("label", step.label);
+                o.put("desc", step.desc);
+                o.put("x", step.x);
+                o.put("y", step.y);
+                o.put("delay", step.delayMs);
+                o.put("play", step.play);
+                o.put("absX", step.absX);
+                o.put("absY", step.absY);
+                o.put("screenW", step.screenW);
+                o.put("screenH", step.screenH);
+                o.put("rotation", step.rotation);
+                o.put("source", step.source);
+                o.put("kind", step.kind);
+                arr.put(o);
+            }
+            String json = arr.toString();
+            String keyApp = teachHome
+                    ? homeLearnedKey(pendingName, pendingAppId)
+                    : learnedKey(pendingName, pendingAppId);
+            String keyName = teachHome
+                    ? homeLearnedNameKey(pendingName)
+                    : learnedNameKey(pendingName);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(keyApp, json)
+                    .putString(keyName, json)
+                    .apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Records a user's tap in teach mode (launcher or GameHub). */
+    private void recordClick(AccessibilityEvent event) {
+        if (System.currentTimeMillis() > deadline) {
+            finishTeach(false, false);
+            return;
+        }
+        diagStart();
+        showTeachToast();
+        AccessibilityNodeInfo source = null;
+        try {
+            source = event.getSource();
+            String label = textOf(event.getText() != null
+                    && !event.getText().isEmpty()
+                    ? event.getText().get(0) : null);
+            String desc = textOf(event.getContentDescription());
+            Rect bounds = new Rect();
+            if (source != null) {
+                if (label.isEmpty()) label = textOf(source.getText());
+                if (desc.isEmpty()) desc = textOf(source.getContentDescription());
+                source.getBoundsInScreen(bounds);
+                // Climbs to the clickable ancestor: that is what will be tapped later.
+                AccessibilityNodeInfo current = source;
+                for (int depth = 0; depth < 6 && current != null; depth++) {
+                    if (current.isClickable()) {
+                        Rect b = new Rect();
+                        current.getBoundsInScreen(b);
+                        if (b.width() > 0 && b.height() > 0) bounds = b;
+                        if (label.isEmpty()) label = textOf(current.getText());
+                        if (desc.isEmpty()) {
+                            desc = textOf(current.getContentDescription());
+                        }
+                        break;
+                    }
+                    AccessibilityNodeInfo parent = current.getParent();
+                    if (current != source) recycle(current);
+                    current = parent;
+                }
+                if (current != null && current != source) recycle(current);
+            }
+            Point real = realScreenSize();
+            float x = bounds.width() > 0 && real.x > 0
+                    ? bounds.centerX() / (float) real.x : -1f;
+            float y = bounds.height() > 0 && real.y > 0
+                    ? bounds.centerY() / (float) real.y : -1f;
+            long now = System.currentTimeMillis();
+            String signature = normalize(label) + "|" + normalize(desc)
+                    + "|" + Math.round(x * 20) + "|" + Math.round(y * 20);
+            if (signature.equals(lastRecordedSignature)
+                    && now - lastRecordedAt < 900L) {
+                return; // same tap repeated by the system
+            }
+            LearnedStep step = new LearnedStep();
+            step.label = label.trim();
+            step.desc = desc.trim();
+            step.x = x;
+            step.y = y;
+            step.delayMs = lastRecordedAt == 0L ? 600L
+                    : Math.max(500L, Math.min(800L, now - lastRecordedAt));
+            step.play = isPlayLabel(normalize(step.label))
+                    || isPlayLabel(normalize(step.desc));
+            step.absX = bounds.width() > 0 ? bounds.centerX() : -1f;
+            step.absY = bounds.height() > 0 ? bounds.centerY() : -1f;
+            step.screenW = real.x;
+            step.screenH = real.y;
+            step.rotation = currentRotation();
+            step.source = "click";
+            recording.add(step);
+            saveLearnedSteps(); // records right away, not only at the end
+            lastRecordedAt = now;
+            lastRecordedSignature = signature;
+            diag("Ensinar: toque " + recording.size() + " gravado"
+                    + (step.label.isEmpty() && step.desc.isEmpty()
+                            ? " (sem texto, pela posição)."
+                            : " em \"" + firstNonEmpty(step.label, step.desc)
+                                    + "\"."));
+            if (step.play || recording.size() >= MAX_LEARNED_STEPS) {
+                finishTeach(step.play);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            recycle(source);
+        }
+    }
+
+
+    // ------------------------------------------------------------ teaching via overlay
+
+    /**
+     * Main teaching: floating panel + transparent layer that captures the
+     * user's tap, records the position right away, removes the layer and
+     * replays the same tap so the launcher/GameHub receives the click. It
+     * does not depend on the screen emitting accessible clicks.
+     */
+    private void teachTick() {
+        // Right window present (the overlay may be the active window, so
+        // getRootInActiveWindow alone cannot be trusted).
+        AccessibilityNodeInfo root = teachRoot();
+        boolean visible = root != null;
+        recycle(root);
+        String where = teachHome ? "na tela inicial" : "no GameHub";
+        if (visible) {
+            if (!teachOverlayShown) {
+                showTeachOverlay();
+                diag("Ensinar: painel de captura aberto " + where
+                        + " (passo " + (recording.size() + 1) + ").");
+            }
+            updateTeachPanel();
+        } else if (teachOverlayShown && !teachReplayingTap) {
+            // Left the right window: hides the panel so it never stays
+            // stuck over another app. On returning, it reappears at the same step.
+            hideTeachOverlayViews();
+            diag("Ensinar: saiu " + where + "; painel escondido.");
+        }
+    }
+
+    /** Root of the teaching window: launcher (shortcut) or GameHub. */
+    private AccessibilityNodeInfo teachRoot() {
+        return teachHome ? launcherRoot() : targetRoot();
+    }
+
+    private WindowManager windowManager() {
+        if (windowManager == null) {
+            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        }
+        return windowManager;
+    }
+
+    private int dp(int value) {
+        return Math.round(value
+                * getResources().getDisplayMetrics().density);
+    }
+
+    private void showTeachOverlay() {
+        if (teachOverlayShown) return;
+        WindowManager wm = windowManager();
+        if (wm == null) return;
+        try {
+            if (teachCaptureView == null) buildTeachViews();
+            // Full screen with origin (0,0): the captured rawX/rawY is the
+            // exact screen coordinate the replay gesture uses,
+            // with no status/navigation bar offset.
+            WindowManager.LayoutParams captureLp =
+                    new WindowManager.LayoutParams(
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            PixelFormat.TRANSLUCENT);
+            captureLp.gravity = Gravity.TOP | Gravity.START;
+            captureLp.x = 0;
+            captureLp.y = 0;
+            wm.addView(teachCaptureView, captureLp);
+
+            WindowManager.LayoutParams panelLp =
+                    new WindowManager.LayoutParams(
+                            WindowManager.LayoutParams.WRAP_CONTENT,
+                            WindowManager.LayoutParams.WRAP_CONTENT,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            PixelFormat.TRANSLUCENT);
+            panelLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            panelLp.y = dp(18);
+            wm.addView(teachPanelView, panelLp);
+            teachOverlayShown = true;
+            teachCaptureArmed = !teachWaitingChoice && !teachReplayingTap;
+            teachCaptureView.setVisibility(teachCaptureArmed
+                    ? View.VISIBLE : View.GONE);
+            updateTeachPanel();
+        } catch (Exception e) {
+            diag("Ensinar: não conseguiu abrir o painel de captura ("
+                    + e.getClass().getSimpleName()
+                    + "); usando gravação por cliques como reserva.");
+            hideTeachOverlayViews();
+        }
+    }
+
+    private void buildTeachViews() {
+        teachCaptureView = new View(this);
+        teachCaptureView.setBackgroundColor(Color.argb(18, 0, 0, 0));
+        teachCaptureView.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                if (event.getAction() == MotionEvent.ACTION_UP
+                        && teachCaptureArmed) {
+                    captureTeachTap(event.getRawX(), event.getRawY());
+                }
+                return true;
+            }
+        });
+
+        teachPanelView = new LinearLayout(this);
+        teachPanelView.setOrientation(LinearLayout.VERTICAL);
+        teachPanelView.setGravity(Gravity.CENTER_HORIZONTAL);
+        teachPanelView.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(235, 24, 25, 30));
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), Color.argb(160, 255, 255, 255));
+        teachPanelView.setBackground(bg);
+
+        teachPanelText = new TextView(this);
+        teachPanelText.setTextColor(Color.WHITE);
+        teachPanelText.setTextSize(15f);
+        teachPanelText.setMaxWidth(dp(340));
+        teachPanelText.setGravity(Gravity.CENTER);
+        teachPanelView.addView(teachPanelText,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams buttonsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonsLp.topMargin = dp(8);
+        teachPanelView.addView(buttons, buttonsLp);
+
+        teachPageButton = teachButton("Virar página",
+                new View.OnClickListener() {
+                    @Override public void onClick(View view) {
+                        teachSwipeStep("swipe_left");
+                    }
+                });
+        buttons.addView(teachPageButton);
+
+        teachDrawerButton = teachButton("Gaveta",
+                new View.OnClickListener() {
+                    @Override public void onClick(View view) {
+                        teachSwipeStep("swipe_up");
+                    }
+                });
+        buttons.addView(teachDrawerButton);
+
+        teachMoreButton = teachButton("Mais um toque",
+                new View.OnClickListener() {
+                    @Override public void onClick(View view) {
+                        teachWaitingChoice = false;
+                        armTeachCapture();
+                    }
+                });
+        buttons.addView(teachMoreButton);
+
+        teachDoneButton = teachButton("Pronto",
+                new View.OnClickListener() {
+                    @Override public void onClick(View view) {
+                        boolean play = !recording.isEmpty()
+                                && recording.get(recording.size() - 1).play;
+                        finishTeach(play || recording.size() >= 2, true);
+                    }
+                });
+        buttons.addView(teachDoneButton);
+
+        Button cancel = teachButton("Cancelar",
+                new View.OnClickListener() {
+                    @Override public void onClick(View view) {
+                        cancelTeach();
+                    }
+                });
+        buttons.addView(cancel);
+    }
+
+    private Button teachButton(String label, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(13f);
+        button.setAllCaps(false);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(255, 52, 54, 62));
+        bg.setCornerRadius(dp(12));
+        button.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        button.setLayoutParams(lp);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private void updateTeachPanel() {
+        if (teachPanelText == null) return;
+        String text;
+        if (!teachPanelOverride.isEmpty()) {
+            text = teachPanelOverride;
+        } else if (teachReplayingTap) {
+            text = "Gravado. Repetindo o toque…";
+        } else if (teachWaitingChoice) {
+            text = teachHome
+                    ? "Se abriu uma pasta, toque em Mais um toque e depois "
+                            + "no jogo. Se o jogo abriu, toque em Pronto."
+                    : "Se o jogo abriu, toque em Pronto. "
+                            + "Se falta um toque, toque em Mais um toque.";
+        } else if (teachHome && recording.isEmpty()) {
+            text = "Ensinar atalho: toque no atalho de \"" + pendingName
+                    + "\". Se ele está em outra página, use Virar página "
+                    + "ou Gaveta antes.";
+        } else if (teachHome) {
+            text = "Agora toque no jogo";
+        } else if (recording.isEmpty()) {
+            text = "Ensinar: toque no jogo";
+        } else if (recording.size() == 1) {
+            text = "Agora toque em Jogar";
+        } else {
+            text = "Toque no próximo passo";
+        }
+        teachPanelText.setText(text);
+        if (teachMoreButton != null) {
+            teachMoreButton.setVisibility(teachWaitingChoice
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (teachDoneButton != null) {
+            teachDoneButton.setVisibility(!recording.isEmpty()
+                    && !teachReplayingTap ? View.VISIBLE : View.GONE);
+        }
+        boolean showNav = teachHome && !teachReplayingTap
+                && recording.size() < MAX_LEARNED_STEPS;
+        if (teachPageButton != null) {
+            teachPageButton.setVisibility(showNav
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (teachDrawerButton != null) {
+            teachDrawerButton.setVisibility(showNav
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (teachCaptureView != null) {
+            teachCaptureView.setVisibility(teachCaptureArmed
+                    ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * Shortcut teaching: turning the page / opening the drawer is also a
+     * recorded step, so the replay reaches the same shortcut page.
+     */
+    private void teachSwipeStep(final String kind) {
+        if (!teachHome || teachReplayingTap
+                || recording.size() >= MAX_LEARNED_STEPS) return;
+        teachPanelOverride = "";
+        teachWaitingChoice = false;
+        teachCaptureArmed = false;
+        teachReplayingTap = true;
+        if (teachCaptureView != null) {
+            teachCaptureView.setVisibility(View.GONE);
+        }
+        if (teachPanelView != null) {
+            teachPanelView.setVisibility(View.GONE);
+        }
+        Point real = realScreenSize();
+        long now = System.currentTimeMillis();
+        LearnedStep step = new LearnedStep();
+        step.kind = kind;
+        step.source = "overlay";
+        step.screenW = real.x;
+        step.screenH = real.y;
+        step.rotation = currentRotation();
+        step.delayMs = lastRecordedAt == 0L ? 600L
+                : Math.max(500L, Math.min(800L, now - lastRecordedAt));
+        recording.add(step);
+        lastRecordedAt = now;
+        saveLearnedSteps();
+        diag("Ensinar atalho: passo " + recording.size() + " gravado ("
+                + ("swipe_left".equals(kind) ? "virar página" : "abrir gaveta")
+                + ").");
+        teachSignatureBefore = currentTeachSignature();
+        teachWaitPolls = 0;
+        teachGestureCancelled = false;
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                boolean sent = performSwipeKind(kind);
+                diagTimed("Ensinar atalho: gesto reproduzido"
+                        + (sent ? "." : " (o sistema recusou)."));
+                if (!sent) teachGestureCancelled = true;
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() { teachAfterReplay(); }
+                }, 350L);
+            }
+        }, 120L);
+    }
+
+    private boolean performSwipeKind(String kind) {
+        Point real = realScreenSize();
+        if (real.x <= 0 || real.y <= 0) return false;
+        if ("swipe_left".equals(kind)) {
+            float y = real.y * 0.55f;
+            return gesture(real.x * 0.82f, y, real.x * 0.18f, y, 340L);
+        }
+        if ("swipe_up".equals(kind)) {
+            float x = real.x * 0.5f;
+            return gesture(x, real.y * 0.85f, x, real.y * 0.35f, 340L);
+        }
+        return false;
+    }
+
+    private void armTeachCapture() {
+        teachCaptureArmed = true;
+        if (!teachOverlayShown) showTeachOverlay();
+        updateTeachPanel();
+        diag("Ensinar: aguardando o toque " + (recording.size() + 1)
+                + " do usuário.");
+    }
+
+    private void hideTeachOverlayViews() {
+        WindowManager wm = windowManager();
+        if (wm != null) {
+            try {
+                if (teachCaptureView != null
+                        && teachCaptureView.getParent() != null) {
+                    wm.removeView(teachCaptureView);
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                if (teachPanelView != null
+                        && teachPanelView.getParent() != null) {
+                    wm.removeView(teachPanelView);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        teachOverlayShown = false;
+    }
+
+    private void removeTeachOverlay() {
+        hideTeachOverlayViews();
+        teachCaptureArmed = false;
+    }
+
+    /** Captures a tap, records it right away and replays it to the screen below. */
+    private void captureTeachTap(final float rawX, final float rawY) {
+        teachPanelOverride = "";
+        teachCaptureArmed = false;
+        teachReplayingTap = true;
+        if (teachCaptureView != null) {
+            teachCaptureView.setVisibility(View.GONE);
+        }
+        // Panel hidden during the replay: the replayed tap
+        // must never hit a panel button.
+        if (teachPanelView != null) {
+            teachPanelView.setVisibility(View.GONE);
+        }
+        updateTeachPanel();
+
+        Point real = realScreenSize();
+        String[] nodeLabel = labelAtPoint(rawX, rawY);
+        long now = System.currentTimeMillis();
+        LearnedStep step = new LearnedStep();
+        step.label = nodeLabel[0];
+        step.desc = nodeLabel[1];
+        step.absX = rawX;
+        step.absY = rawY;
+        step.screenW = real.x;
+        step.screenH = real.y;
+        step.rotation = currentRotation();
+        step.x = real.x > 0 ? rawX / (float) real.x : -1f;
+        step.y = real.y > 0 ? rawY / (float) real.y : -1f;
+        step.delayMs = lastRecordedAt == 0L ? 600L
+                : Math.max(500L, Math.min(800L, now - lastRecordedAt));
+        step.play = isPlayLabel(normalize(step.label))
+                || isPlayLabel(normalize(step.desc));
+        step.source = "overlay";
+        recording.add(step);
+        lastRecordedAt = now;
+        saveLearnedSteps(); // each step recorded immediately
+        diag("Ensinar: toque " + recording.size() + " capturado em ("
+                + Math.round(rawX) + "," + Math.round(rawY) + ") numa tela "
+                + real.x + "x" + real.y
+                + (step.label.isEmpty() && step.desc.isEmpty()
+                        ? ", sem texto sob o toque."
+                        : ", sobre \"" + firstNonEmpty(step.label, step.desc)
+                                + "\".")
+                + " Passo salvo na hora.");
+
+        teachSignatureBefore = currentTeachSignature();
+        teachWaitPolls = 0;
+        teachGestureCancelled = false;
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                boolean sent = gestureTap(rawX, rawY, "ensino");
+                diagTimed("Ensinar: toque reproduzido " + (teachHome
+                        ? "na tela inicial" : "para o GameHub")
+                        + (sent ? "." : " (o sistema recusou o gesto)."));
+                if (!sent) teachGestureCancelled = true;
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() { teachAfterReplay(); }
+                }, 250L);
+            }
+        }, 120L);
+    }
+
+    /**
+     * After the replayed tap in teaching: advances as soon as the screen
+     * changes or in ~800ms. If nothing changes, the tap opened nothing —
+     * it warns on the panel right away and asks to tap again, instead of
+     * saying it learned a path that does not work.
+     */
+    private void teachAfterReplay() {
+        if (!MODE_TEACH.equals(pendingMode) || pendingName.isEmpty()) return;
+        AccessibilityNodeInfo root = teachRoot();
+        boolean leftWindow = root == null;
+        recycle(root);
+        String signature = leftWindow ? "" : currentTeachSignature();
+        boolean changed = !leftWindow && !signature.isEmpty()
+                && !signature.equals(teachSignatureBefore);
+        int maxPolls = teachHome ? 9 : 4;
+        if (!changed && !teachGestureCancelled && teachWaitPolls < maxPolls) {
+            // Window transition / game loading: confirm before
+            // concluding it opened or that the tap did nothing.
+            teachWaitPolls++;
+            handler.postDelayed(new Runnable() {
+                @Override public void run() { teachAfterReplay(); }
+            }, 200L);
+            return;
+        }
+        if (leftWindow && !teachGestureCancelled) {
+            teachReplayingTap = false;
+            diagTimed("Ensinar: o toque abriu o jogo; caminho aprendido "
+                    + "com " + recording.size() + " passo(s).");
+            finishTeach(true, true);
+            return;
+        }
+        teachReplayingTap = false;
+        if (teachPanelView != null) {
+            teachPanelView.setVisibility(View.VISIBLE);
+        }
+        if (!changed) {
+            // Tap/gesture opened nothing: discard it and ask again.
+            LearnedStep removed = recording.isEmpty() ? null
+                    : recording.remove(recording.size() - 1);
+            if (recording.isEmpty()) {
+                String keyApp = teachHome
+                        ? homeLearnedKey(pendingName, pendingAppId)
+                        : learnedKey(pendingName, pendingAppId);
+                String keyName = teachHome
+                        ? homeLearnedNameKey(pendingName)
+                        : learnedNameKey(pendingName);
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .remove(keyApp).remove(keyName).apply();
+            } else {
+                saveLearnedSteps();
+            }
+            lastRecordedAt = 0L;
+            boolean wasSwipe = removed != null
+                    && !"tap".equals(removed.kind);
+            teachPanelOverride = wasSwipe
+                    ? "A tela não mudou. Tente virar a página de novo "
+                            + "ou toque no atalho."
+                    : teachHome
+                            ? "Esse toque não abriu nada. Toque de novo "
+                                    + "no atalho do jogo."
+                            : recording.isEmpty()
+                                    ? "Esse toque não abriu nada. Toque de novo no jogo."
+                                    : "Esse toque não abriu nada. Toque de novo em Jogar.";
+            diagTimed("Ensinar: o passo reproduzido não mudou a tela; "
+                    + "passo descartado e pedido de novo.");
+            teachWaitingChoice = false;
+            if (!teachOverlayShown) showTeachOverlay();
+            armTeachCapture();
+            return;
+        }
+        teachPanelOverride = "";
+        diagTimed("Ensinar: tela mudou depois do passo "
+                + recording.size() + ".");
+        if (recording.size() >= MAX_LEARNED_STEPS) {
+            finishTeach(recording.get(recording.size() - 1).play, true);
+            return;
+        }
+        LearnedStep last = recording.get(recording.size() - 1);
+        if (teachHome || recording.size() == 1
+                || !"tap".equals(last.kind)) {
+            // Shortcut: keeps capturing (folder -> game). GameHub:
+            // second tap is Play. Gesture: next is the tap.
+            if (!teachOverlayShown) showTeachOverlay();
+            armTeachCapture();
+        } else {
+            teachWaitingChoice = true;
+            teachCaptureArmed = false;
+            if (!teachOverlayShown) showTeachOverlay();
+            updateTeachPanel();
+        }
+    }
+
+    /** Root of the GameHub window, even with the overlay on top. */
+    private AccessibilityNodeInfo targetRoot() {
+        return rootForPackages(targetPackages);
+    }
+
+    /** Root of the launcher window (home screen). */
+    private AccessibilityNodeInfo launcherRoot() {
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> windows =
+                    getWindows();
+            if (windows != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo window
+                        : windows) {
+                    if (window.getType()
+                            != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root == null) continue;
+                    CharSequence pkg = root.getPackageName();
+                    if (pkg != null && isLauncherPackage(pkg.toString())) {
+                        return root;
+                    }
+                    recycle(root);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            CharSequence pkg = root.getPackageName();
+            if (pkg == null || !isLauncherPackage(pkg.toString())) {
+                recycle(root);
+                return null;
+            }
+        }
+        return root;
+    }
+
+    private AccessibilityNodeInfo rootForPackages(Set<String> packages) {
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> windows =
+                    getWindows();
+            if (windows != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo window
+                        : windows) {
+                    if (window.getType()
+                            != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root == null) continue;
+                    CharSequence pkg = root.getPackageName();
+                    if (pkg != null && packages.contains(pkg.toString())) {
+                        return root;
+                    }
+                    recycle(root);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            CharSequence pkg = root.getPackageName();
+            if (pkg == null || !packages.contains(pkg.toString())) {
+                recycle(root);
+                return null;
+            }
+        }
+        return root;
+    }
+
+    /** Package of the device's default launcher, if it can be resolved. */
+    private String defaultHomePackage() {
+        long now = System.currentTimeMillis();
+        if (cachedDefaultHomePkg != null
+                && now - cachedDefaultHomeAt < 30000L) {
+            return cachedDefaultHomePkg;
+        }
+        String resolved = "";
+        try {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.addCategory(Intent.CATEGORY_HOME);
+            android.content.pm.ResolveInfo info = getPackageManager()
+                    .resolveActivity(intent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (info != null && info.activityInfo != null) {
+                resolved = info.activityInfo.packageName;
+            }
+        } catch (Exception ignored) {
+        }
+        cachedDefaultHomePkg = resolved;
+        cachedDefaultHomeAt = now;
+        return resolved;
+    }
+
+    private boolean isLauncherPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()
+                || pkg.equals(getPackageName())
+                || targetPackages.contains(pkg)) return false;
+        if (pkg.equals(defaultHomePackage())) return true;
+        String[] known = {
+                "com.sec.android.app.launcher",
+                "com.google.android.apps.nexuslauncher",
+                "com.android.launcher3", "com.android.launcher",
+                "com.miui.home", "com.huawei.android.launcher",
+                "com.oppo.launcher", "com.oneplus.launcher",
+                "com.motorola.launcher3", "org.lineageos.trebuchet",
+                "com.teslacoilsw.launcher", "com.microsoft.launcher",
+                "com.sonymobile.home", "com.lge.launcher3",
+                "com.asus.launcher", "com.vivo.launcher",
+                "com.realme.launcher", "com.transsion.hilauncher",
+                "com.nothing.launcher", "com.hihonor.android.launcher"
+        };
+        for (String knownPkg : known) {
+            if (knownPkg.equals(pkg)) return true;
+        }
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        return lower.contains(".launcher") || lower.endsWith(".home");
+    }
+
+    private String currentTeachSignature() {
+        AccessibilityNodeInfo root = teachRoot();
+        if (root == null) return "";
+        try {
+            return signatureOfRoot(root);
+        } finally {
+            recycle(root);
+        }
+    }
+
+    /** Light signature: visits at most ~300 nodes. */
+    private String signatureOfRoot(AccessibilityNodeInfo root) {
+        int hash = 0;
+        int visited = 0;
+        ArrayDeque<AccessibilityNodeInfo> queue =
+                new ArrayDeque<AccessibilityNodeInfo>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        while (!queue.isEmpty() && visited < 300) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            visited++;
+            String label = normalize(textOf(node.getText()) + " "
+                    + textOf(node.getContentDescription()));
+            if (!label.isEmpty()) hash = hash * 31 + label.hashCode();
+            int count = node.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            recycle(node);
+        }
+        while (!queue.isEmpty()) recycle(queue.poll());
+        return hash + ":" + visited;
+    }
+
+    /** Text/description of the smallest node under the point, if any. */
+    private String[] labelAtPoint(float x, float y) {
+        String[] out = new String[]{"", ""};
+        AccessibilityNodeInfo root = teachRoot();
+        if (root == null) return out;
+        List<AccessibilityNodeInfo> nodes = collect(root);
+        try {
+            long bestArea = Long.MAX_VALUE;
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.isVisibleToUser()) continue;
+                Rect bounds = new Rect();
+                node.getBoundsInScreen(bounds);
+                if (!bounds.contains(Math.round(x), Math.round(y))) continue;
+                String label = textOf(node.getText()).trim();
+                String desc = textOf(node.getContentDescription()).trim();
+                if (label.isEmpty() && desc.isEmpty()) continue;
+                long area = (long) bounds.width() * bounds.height();
+                if (area > 0 && area < bestArea) {
+                    bestArea = area;
+                    out[0] = label;
+                    out[1] = desc;
+                }
+            }
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) recycle(node);
+            recycle(root);
+        }
+        return out;
+    }
+
+    private Point realScreenSize() {
+        Point size = new Point();
+        try {
+            Display display = windowManager().getDefaultDisplay();
+            if (display != null) display.getRealSize(size);
+        } catch (Exception ignored) {
+        }
+        if (size.x <= 0 || size.y <= 0) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            size.set(dm.widthPixels, dm.heightPixels);
+        }
+        return size;
+    }
+
+    private int currentRotation() {
+        try {
+            Display display = windowManager().getDefaultDisplay();
+            if (display != null) return display.getRotation();
+        } catch (Exception ignored) {
+        }
+        return Surface.ROTATION_0;
+    }
+
+    /**
+     * Converts the learned point to the current screen: absolute coordinate
+     * if the dimensions are the same; otherwise normalized position with a
+     * rotation transform (teach in landscape, replay in portrait, etc.).
+     */
+    private float[] transformStepPoint(LearnedStep step) {
+        Point real = realScreenSize();
+        if (step.absX >= 0f && step.absY >= 0f
+                && step.screenW == real.x && step.screenH == real.y) {
+            return new float[]{step.absX, step.absY};
+        }
+        if (step.x < 0f || step.y < 0f) return null;
+        float[] canonical = toCanonical(step.x, step.y, step.rotation);
+        float[] current = fromCanonical(canonical[0], canonical[1],
+                currentRotation());
+        return new float[]{current[0] * real.x, current[1] * real.y};
+    }
+
+    private float[] toCanonical(float x, float y, int rotation) {
+        switch (rotation) {
+            case Surface.ROTATION_90: return new float[]{y, 1f - x};
+            case Surface.ROTATION_180: return new float[]{1f - x, 1f - y};
+            case Surface.ROTATION_270: return new float[]{1f - y, x};
+            default: return new float[]{x, y};
+        }
+    }
+
+    private float[] fromCanonical(float x, float y, int rotation) {
+        switch (rotation) {
+            case Surface.ROTATION_90: return new float[]{1f - y, x};
+            case Surface.ROTATION_180: return new float[]{1f - x, 1f - y};
+            case Surface.ROTATION_270: return new float[]{y, 1f - x};
+            default: return new float[]{x, y};
+        }
+    }
+
+    // ------------------------------------------------------------ automation
+
+    private void checkNow() {
+        if (checking) return;
+        loadPending();
+        if (pendingName.isEmpty()) return;
+        if (System.currentTimeMillis() > deadline) {
+            if (MODE_TEACH.equals(pendingMode)) finishTeach(false, false);
+            else finishAuto(false, "tempo esgotado");
+            return;
+        }
+        if (MODE_TEACH.equals(pendingMode)) {
+            diagStart();
+            teachTick();
+            scheduleCheck(300L);
+            return;
+        }
+        checking = true;
+        try {
+            diagStart();
+            // After the Play tap the badge is already gone; do not show it again.
+            if (chainPlayTaps == 0) showBadge(badgeForRoute());
+            AccessibilityNodeInfo root = foregroundRoot();
+            String fgPkg = "";
+            if (root != null) {
+                CharSequence cs = root.getPackageName();
+                fgPkg = cs != null ? cs.toString() : "";
+            }
+            if (!fgPkg.isEmpty() && !fgPkg.equals(lastForegroundPkg)) {
+                lastForegroundPkg = fgPkg;
+                diagTimed("Primeiro plano: " + fgPkg + " (rota "
+                        + (route == ROUTE_HOME ? "atalho" : "GameHub")
+                        + ").");
+            }
+            try {
+                if (route == ROUTE_HOME) {
+                    stepHome(root, fgPkg);
+                } else if (root != null
+                        && targetPackages.contains(fgPkg)) {
+                    step(root);
+                } else if (chainFromShortcut
+                        && !fgPkg.isEmpty()
+                        && !isLauncherPackage(fgPkg)
+                        && !fgPkg.equals(getPackageName())
+                        && !fgPkg.equals("com.android.systemui")) {
+                    // Left GameHub: game loading, do not interfere.
+                    diagTimed("Primeiro plano fora do GameHub ("
+                            + fgPkg + "); jogo abrindo/carregando.");
+                    finishAuto(true, "");
+                } else if (chainFromShortcut
+                        && chainGameHubFirstSeenAt > 0L
+                        && chainPlayTaps == 0
+                        && System.currentTimeMillis()
+                                - chainGameHubFirstSeenAt
+                                > CHAIN_PLAY_WAIT_MS) {
+                    finishAuto(false, "botão Jogar não apareceu no "
+                            + "GameHub em "
+                            + (CHAIN_PLAY_WAIT_MS / 1000) + "s");
+                } else {
+                    scheduleCheck(CHECK_EVERY_MS);
+                }
+            } finally {
+                recycle(root);
+            }
+        } catch (Exception ignored) {
+            scheduleCheck(CHECK_EVERY_MS);
+        } finally {
+            checking = false;
+        }
+    }
+
+    /**
+     * Root of the foreground app window, ignoring Stark's own floating
+     * badge and the system UI.
+     */
+    private AccessibilityNodeInfo foregroundRoot() {
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> windows =
+                    getWindows();
+            AccessibilityNodeInfo fallback = null;
+            if (windows != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo window
+                        : windows) {
+                    if (window.getType()
+                            != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root == null) continue;
+                    CharSequence cs = root.getPackageName();
+                    String pkg = cs != null ? cs.toString() : "";
+                    if (pkg.equals(getPackageName())
+                            || pkg.equals("com.android.systemui")) {
+                        recycle(root);
+                        continue;
+                    }
+                    if (window.isActive() || window.isFocused()) {
+                        recycle(fallback);
+                        return root;
+                    }
+                    if (fallback == null) fallback = root;
+                    else recycle(root);
+                }
+            }
+            if (fallback != null) return fallback;
+        } catch (Exception ignored) {
+        }
+        return getRootInActiveWindow();
+    }
+
+    // ------------------------------------------------ shortcut route
+
+    /**
+     * Main route: go to the home screen and tap the shortcut GameHub
+     * created for the game. The shortcut opens GameHub (usually on the game
+     * screen) and the chain continues until it taps Play in there (v11).
+     * Short cap (~8s) on the shortcut; if not found, it falls back.
+     */
+    private void stepHome(AccessibilityNodeInfo root, String fgPkg) {
+        long now = System.currentTimeMillis();
+        if (!homeActionSent) {
+            homeActionSent = true;
+            routeStartedAt = now;
+            diagTimed("Rota do atalho: indo para a tela inicial.");
+            boolean ok = false;
+            try {
+                ok = performGlobalAction(GLOBAL_ACTION_HOME);
+            } catch (Exception ignored) {
+            }
+            diagTimed(ok ? "Tela inicial chamada."
+                    : "O sistema recusou ir para a tela inicial.");
+            if (!ok) {
+                fallbackToGameHub("não conseguiu ir para a tela inicial");
+                return;
+            }
+            scheduleCheck(200L);
+            return;
+        }
+
+        boolean onLauncher = root != null && isLauncherPackage(fgPkg);
+        if (homeTapped && !onLauncher
+                && !fgPkg.isEmpty()
+                && !fgPkg.equals(getPackageName())
+                && !fgPkg.equals("com.android.systemui")
+                && now - homeTappedAt > 250L) {
+            if (targetPackages.contains(fgPkg)) {
+                // Shortcut opened GameHub: continue until tapping Play.
+                enterGameHubChain(fgPkg);
+                scheduleCheck(150L);
+            } else {
+                diagTimed("Saiu da tela inicial para " + fgPkg
+                        + " depois do toque no atalho; jogo abrindo.");
+                finishAuto(true, "");
+            }
+            return;
+        }
+        if (!onLauncher) {
+            if (now - routeStartedAt > HOME_ROUTE_TIMEOUT_MS) {
+                fallbackToGameHub("tela inicial não apareceu");
+            } else {
+                scheduleCheck(250L);
+            }
+            return;
+        }
+        if (homeFirstSeenAt == 0L) {
+            homeFirstSeenAt = now;
+            diagTimed("Tela inicial em primeiro plano (" + fgPkg
+                    + "). Procurando o atalho de \"" + pendingName + "\".");
+        }
+
+        List<AccessibilityNodeInfo> nodes = collect(root);
+        try {
+            // Shortcut already tapped: waits to leave the launcher; if it opened a
+            // folder, looks for the game inside it; if nothing changed, tries
+            // again once and then falls back to the fallback.
+            if (homeTapped) {
+                long waited = now - homeTappedAt;
+                String signature = signatureOf(nodes);
+                boolean changed = !signature.equals(homeSignatureBeforeTap);
+                if (changed && waited >= 350L) {
+                    NodeMatch inside = findGame(nodes);
+                    if (inside != null && inside.score >= 74) {
+                        diagTimed("Abriu uma pasta; achou \""
+                                + inside.label + "\" dentro e tocou.");
+                        homeSignatureBeforeTap = signature;
+                        homeTappedAt = now;
+                        homeTappedLabel = inside.label;
+                        if (tap(inside.node)) {
+                            scheduleCheck(300L);
+                            return;
+                        }
+                    }
+                }
+                if (waited < 2200L) {
+                    scheduleCheck(250L);
+                    return;
+                }
+                if (homeTapRetries < 1 && !changed) {
+                    homeTapRetries++;
+                    NodeMatch again = findGame(nodes);
+                    diagTimed("O toque no atalho não mudou a tela; "
+                            + "tentando de novo.");
+                    homeSignatureBeforeTap = signature;
+                    homeTappedAt = now;
+                    if (again != null && tap(again.node)) {
+                        scheduleCheck(300L);
+                        return;
+                    }
+                }
+                fallbackToGameHub("tocou no atalho, mas o jogo não abriu");
+                return;
+            }
+
+            if (now - homeFirstSeenAt < 150L) {
+                scheduleCheck(120L);
+                return;
+            }
+            if (now - routeStartedAt > HOME_ROUTE_TIMEOUT_MS) {
+                fallbackToGameHub("atalho não encontrado na tela inicial");
+                return;
+            }
+
+            // Shortcut taught with a page turn/drawer: go straight
+            // through it, without searching page by page.
+            if (!homeSteps.isEmpty() && !homeLearnedFailed
+                    && homeStepsNeedNavigation()
+                    && replayHomeStep(nodes, now)) {
+                return;
+            }
+
+            // 1) Shortcut by name on the current page (fast).
+            NodeMatch match = findGame(nodes);
+            if (match != null) {
+                diagTimed("Achou o atalho \"" + match.label
+                        + "\" na tela inicial e tocou.");
+                homeTapped = true;
+                homeTappedAt = now;
+                homeTappedLabel = match.label;
+                homeSignatureBeforeTap = signatureOf(nodes);
+                if (tap(match.node)) {
+                    scheduleCheck(300L);
+                    return;
+                }
+                homeTapped = false;
+                diagTimed("O toque no atalho foi recusado.");
+            }
+
+            // 2) Taught shortcut path, if there is one.
+            if (!homeSteps.isEmpty() && !homeLearnedFailed
+                    && replayHomeStep(nodes, now)) {
+                return;
+            }
+
+            if (now - homeLastActionAt < 450L) {
+                scheduleCheck(180L);
+                return;
+            }
+
+            // 3) Following home-screen pages.
+            String signature = signatureOf(nodes);
+            if (!homePageSignature.isEmpty()
+                    && signature.equals(homePageSignature)
+                    && homePagesSwiped > 0) {
+                homeSignatureRepeated = true;
+            }
+            homePageSignature = signature;
+            if (homePagesSwiped < 4 && !homeSignatureRepeated) {
+                Point real = realScreenSize();
+                float y = real.y * 0.55f;
+                if (gesture(real.x * 0.82f, y, real.x * 0.18f, y, 340L)) {
+                    homePagesSwiped++;
+                    homeLastActionAt = now;
+                    diagTimed("Atalho não estava aqui; virou para a página "
+                            + (homePagesSwiped + 1) + " da tela inicial.");
+                    scheduleCheck(450L);
+                    return;
+                }
+                homeSignatureRepeated = true;
+            }
+
+            // 4) Launcher drawer/search, if there is a simple path.
+            if (tryHomeDrawerSearch(root, nodes, now)) return;
+
+            fallbackToGameHub("atalho não encontrado na tela inicial");
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) recycle(node);
+        }
+    }
+
+    /** Replays the taught shortcut path (pages/drawer + tap). */
+    private boolean replayHomeStep(List<AccessibilityNodeInfo> nodes,
+                                   long now) {
+        if (homeLearnedIndex >= homeSteps.size()) {
+            homeLearnedFailed = true;
+            return false;
+        }
+        LearnedStep step = homeSteps.get(homeLearnedIndex);
+        if (homeLearnedAwaiting) {
+            String signature = signatureOf(nodes);
+            boolean changed = !signature.equals(homeLearnedSignatureBefore);
+            long waited = now - homeLearnedTappedAt;
+            if ((changed && waited >= 250L) || waited >= 1100L) {
+                homeLearnedAwaiting = false;
+                homeLearnedIndex++;
+                homeLastActionAt = now;
+                if (homeLearnedIndex >= homeSteps.size()) {
+                    // Last step was the shortcut tap: waits to leave
+                    // the launcher like a normal tap.
+                    homeTapped = true;
+                    homeTappedAt = homeLearnedTappedAt;
+                    homeSignatureBeforeTap = homeLearnedSignatureBefore;
+                    diagTimed("Caminho do atalho repetido até o fim.");
+                    scheduleCheck(300L);
+                    return true;
+                }
+                scheduleCheck(200L);
+                return true;
+            }
+            scheduleCheck(200L);
+            return true;
+        }
+        if (!homeLearnedTried) {
+            homeLearnedTried = true;
+            diagTimed("Repetindo o caminho do atalho ensinado ("
+                    + homeSteps.size() + " passo(s)).");
+        }
+        homeLearnedSignatureBefore = signatureOf(nodes);
+        boolean sent;
+        if ("swipe_left".equals(step.kind) || "swipe_up".equals(step.kind)) {
+            sent = performSwipeKind(step.kind);
+            diagTimed("Passo do atalho " + (homeLearnedIndex + 1)
+                    + ": " + ("swipe_left".equals(step.kind)
+                            ? "virar página." : "abrir gaveta."));
+        } else {
+            float[] point = transformStepPoint(step);
+            NodeMatch byLabel = null;
+            if (!step.label.isEmpty() || !step.desc.isEmpty()) {
+                byLabel = findByLabel(nodes, step.label, step.desc);
+            }
+            if (byLabel != null && tap(byLabel.node)) {
+                sent = true;
+                diagTimed("Passo do atalho " + (homeLearnedIndex + 1)
+                        + ": tocou em \"" + byLabel.label + "\".");
+            } else if (point != null) {
+                sent = gestureTap(point[0], point[1], "atalho aprendido");
+                diagTimed("Passo do atalho " + (homeLearnedIndex + 1)
+                        + ": tocou na posição aprendida ("
+                        + Math.round(point[0]) + ","
+                        + Math.round(point[1]) + ").");
+            } else {
+                sent = false;
+            }
+        }
+        if (!sent) {
+            homeLearnedFailed = true;
+            diagTimed("Caminho do atalho não casou no passo "
+                    + (homeLearnedIndex + 1) + ".");
+            return false;
+        }
+        homeLearnedAwaiting = true;
+        homeLearnedTappedAt = now;
+        homeLastActionAt = now;
+        scheduleCheck(250L);
+        return true;
+    }
+
+    /**
+     * App drawer / launcher search: swipes up once, fills the search
+     * with the name if there is a field and taps a strong result. With
+     * no simple field, gives up fast.
+     */
+    private boolean tryHomeDrawerSearch(AccessibilityNodeInfo root,
+                                        List<AccessibilityNodeInfo> nodes,
+                                        long now) {
+        if (homeSearchStage == 0) {
+            AccessibilityNodeInfo field = findSearchField(nodes);
+            if (field != null) {
+                if (fillSearchField(field)) {
+                    homeSearchStage = 2;
+                    homeSearchStageAt = now;
+                    homeLastActionAt = now;
+                    diagTimed("Usou a busca da tela inicial com o nome "
+                            + "do jogo.");
+                    scheduleCheck(700L);
+                    return true;
+                }
+                homeSearchStage = 3;
+                return false;
+            }
+            if (!homeDrawerTried) {
+                homeDrawerTried = true;
+                homeSearchStage = 1;
+                homeSearchStageAt = now;
+                homeLastActionAt = now;
+                Point real = realScreenSize();
+                float x = real.x * 0.5f;
+                boolean sent = gesture(x, real.y * 0.85f, x,
+                        real.y * 0.35f, 340L);
+                diagTimed("Abriu a gaveta de aplicativos procurando "
+                        + "o atalho.");
+                scheduleCheck(700L);
+                return sent;
+            }
+            homeSearchStage = 3;
+            return false;
+        }
+        if (homeSearchStage == 1) {
+            NodeMatch match = findGame(nodes);
+            if (match != null && match.score >= 86) {
+                diagTimed("Achou \"" + match.label
+                        + "\" na gaveta e tocou.");
+                homeTapped = true;
+                homeTappedAt = now;
+                homeTappedLabel = match.label;
+                homeSignatureBeforeTap = signatureOf(nodes);
+                if (tap(match.node)) {
+                    scheduleCheck(300L);
+                    return true;
+                }
+                homeTapped = false;
+            }
+            AccessibilityNodeInfo field = findSearchField(nodes);
+            if (field != null && fillSearchField(field)) {
+                homeSearchStage = 2;
+                homeSearchStageAt = now;
+                homeLastActionAt = now;
+                diagTimed("Preencheu a busca da gaveta com o nome "
+                        + "do jogo.");
+                scheduleCheck(700L);
+                return true;
+            }
+            if (now - homeSearchStageAt > 1800L) homeSearchStage = 3;
+            else {
+                scheduleCheck(300L);
+                return true;
+            }
+            return false;
+        }
+        if (homeSearchStage == 2) {
+            NodeMatch match = findGame(nodes);
+            if (match != null && match.score >= 86) {
+                diagTimed("Achou \"" + match.label
+                        + "\" na busca da tela inicial e tocou.");
+                homeTapped = true;
+                homeTappedAt = now;
+                homeTappedLabel = match.label;
+                homeSignatureBeforeTap = signatureOf(nodes);
+                if (tap(match.node)) {
+                    scheduleCheck(300L);
+                    return true;
+                }
+                homeTapped = false;
+            }
+            if (now - homeSearchStageAt > 1800L) homeSearchStage = 3;
+            else {
+                scheduleCheck(300L);
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    private boolean homeStepsNeedNavigation() {
+        for (LearnedStep step : homeSteps) {
+            if ("swipe_left".equals(step.kind)
+                    || "swipe_up".equals(step.kind)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The shortcut opened GameHub (usually on the game screen). The
+     * chain stays armed: look for Play and tap it, instead of ending on
+     * leaving the home screen as v10 did.
+     */
+    private void enterGameHubChain(String pkg) {
+        if (chainFromShortcut && route == ROUTE_GAMEHUB) return;
+        long now = System.currentTimeMillis();
+        route = ROUTE_GAMEHUB;
+        chainFromShortcut = true;
+        chainStartedAt = now;
+        chainGameHubFirstSeenAt = now;
+        gameHubRouteStartedAt = now;
+        routeStartedAt = now;
+        firstWindowAt = now;
+        stableSince = now;
+        initialWaitDone = true; // no waiting for a "stable screen"
+        lastActionAt = 0L;
+        clickedGame = false;
+        gameClickedAt = 0L;
+        verticalScrolls = 0;
+        horizontalScrolls = 0;
+        detailScrolls = 0;
+        tabsTried.clear();
+        searchStage = 0;
+        searchStageAt = 0L;
+        exhaustedSince = 0L;
+        learnedIndex = 0;
+        learnedStepStartedAt = 0L;
+        learnedFailed = false;
+        learnedDone = false;
+        learnedAwaitingChange = false;
+        learnedFailedAt = 0L;
+        learnedRetries = 0;
+        learnedTriedLabel = false;
+        chainPlayTaps = 0;
+        chainPlayTappedAt = 0L;
+        chainSignatureBeforePlay = "";
+        chainLearnedPlayTried = false;
+        chainScreenLogged = false;
+        // Time for GameHub to load and Play to appear.
+        deadline = Math.max(deadline, now + CHAIN_PLAY_WAIT_MS + 7000L);
+        loadedUntil = deadline;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(KEY_UNTIL, deadline).apply();
+        diagTimed("Atalho abriu o GameHub (" + pkg
+                + "). Continuando a cadeia: procurar Jogar e tocar.");
+        showBadge(badgeForRoute());
+        scheduleCheck(150L);
+    }
+
+    /** Play step of the learned path inside GameHub, if there is one. */
+    private int learnedPlayStepIndex() {
+        for (int i = learnedSteps.size() - 1; i >= 0; i--) {
+            LearnedStep step = learnedSteps.get(i);
+            if (step.play || isPlayLabel(normalize(step.label))
+                    || isPlayLabel(normalize(step.desc))) return i;
+        }
+        // Two-tap teaching with no label: the last one is Play.
+        if (learnedSteps.size() >= 2) return learnedSteps.size() - 1;
+        return -1;
+    }
+
+    /**
+     * Inside GameHub after the shortcut: tap Play as soon as it appears.
+     * If it opens on the library, tap the game and then Play. At most
+     * two taps on Play.
+     */
+    private void stepChain(AccessibilityNodeInfo root,
+                           List<AccessibilityNodeInfo> nodes, long now) {
+        if (chainGameHubFirstSeenAt == 0L) chainGameHubFirstSeenAt = now;
+        long elapsed = now - chainGameHubFirstSeenAt;
+        NodeMatch play = findPlayButton(nodes);
+        NodeMatch game = clickedGame ? null : findGame(nodes);
+        NodeMatch install = findInstallButton(nodes);
+        boolean detail = looksLikeDetailScreen(nodes);
+        if (!chainScreenLogged && nodes.size() >= 6) {
+            chainScreenLogged = true;
+            diagTimed("Tela do GameHub depois do atalho: "
+                    + nodes.size() + " elementos; Jogar "
+                    + (play != null ? "visível (\"" + play.label + "\")"
+                            : "ainda não")
+                    + "; jogo " + (game != null
+                            ? "visível (\"" + game.label + "\")" : "não")
+                    + (detail ? "; parece tela do jogo" : "")
+                    + (install != null
+                            ? "; instalar/baixar visível" : "") + ".");
+        }
+
+        // Already tapped Play: wait for the screen to change; if nothing
+        // changes and the button is still there, a second tap (and only that).
+        if (chainPlayTaps > 0) {
+            String signature = signatureOf(nodes);
+            long waited = now - chainPlayTappedAt;
+            if (play == null) {
+                if (waited >= 600L) {
+                    diagTimed("Botão Jogar sumiu depois do toque; "
+                            + "jogo iniciando.");
+                    finishAuto(true, "");
+                } else {
+                    scheduleCheck(250L);
+                }
+                return;
+            }
+            boolean unchanged = signature.equals(chainSignatureBeforePlay);
+            if (chainPlayTaps < 2 && waited >= CHAIN_PLAY_RETRY_MS) {
+                if (unchanged) {
+                    diagTimed("A tela não mudou depois do primeiro "
+                            + "toque em Jogar; tocando de novo (2/2).");
+                    if (tap(play.node)) {
+                        chainPlayTaps = 2;
+                        chainPlayTappedAt = now;
+                        chainSignatureBeforePlay = signature;
+                        removeBadge();
+                        scheduleCheck(500L);
+                        return;
+                    }
+                } else if (waited >= 5000L) {
+                    diagTimed("Tela mudou depois do toque em Jogar; "
+                            + "não interferir mais.");
+                    finishAuto(true, "");
+                    return;
+                }
+            }
+            if (chainPlayTaps >= 2 && waited >= 3500L) {
+                if (unchanged) {
+                    finishAuto(false, "toquei em Jogar duas vezes, "
+                            + "mas a tela do GameHub não mudou");
+                } else {
+                    finishAuto(true, "");
+                }
+                return;
+            }
+            scheduleCheck(300L);
+            return;
+        }
+
+        // Play visible on the game screen: tap it now.
+        if (play != null && (clickedGame || game == null || detail)) {
+            diagTimed("Achou o botão \"" + play.label
+                    + "\" no GameHub e tocou (1/2).");
+            chainSignatureBeforePlay = signatureOf(nodes);
+            if (tap(play.node)) {
+                chainPlayTaps = 1;
+                chainPlayTappedAt = now;
+                lastActionAt = now;
+                removeBadge();
+                scheduleCheck(400L);
+                return;
+            }
+            diagTimed("O toque em Jogar foi recusado; tentando de novo.");
+            scheduleCheck(400L);
+            return;
+        }
+
+        // Only install/download: game not installed in GameHub.
+        long installGraceBase = clickedGame && gameClickedAt > 0L
+                ? gameClickedAt : chainGameHubFirstSeenAt;
+        if (play == null && install != null
+                && (clickedGame || detail || game == null)
+                && now - installGraceBase > 2000L) {
+            diagTimed("Na tela do jogo só apareceu \"" + install.label
+                    + "\" (instalar/baixar), sem botão Jogar.");
+            finishAuto(false, "jogo parece não estar instalado "
+                    + "no GameHub");
+            return;
+        }
+
+        // Opened on the library: tap the game and then look for Play.
+        if (game != null && !clickedGame) {
+            if (now - lastActionAt < 400L) {
+                scheduleCheck(200L);
+                return;
+            }
+            diagTimed("GameHub abriu na biblioteca; achou \""
+                    + game.label + "\" e tocou. Procurando Jogar.");
+            if (tap(game.node)) {
+                clickedGame = true;
+                gameClickedAt = now;
+                lastActionAt = now;
+                detailScrolls = 0;
+                scheduleCheck(500L);
+                return;
+            }
+            scheduleCheck(400L);
+            return;
+        }
+
+        // Fallback: Play step of the learned path, if the button does not
+        // appear by name.
+        if (!chainLearnedPlayTried && elapsed >= 3500L
+                && (clickedGame || detail || game == null)) {
+            int index = learnedPlayStepIndex();
+            if (index >= 0) {
+                LearnedStep step = learnedSteps.get(index);
+                Point real = realScreenSize();
+                boolean sameOrientation = step.screenW <= 0
+                        || (step.screenW > step.screenH)
+                                == (real.x > real.y);
+                if (sameOrientation || elapsed >= 10000L) {
+                    chainLearnedPlayTried = true;
+                    learnedIndex = index;
+                    diagTimed("Botão Jogar não achado pelo nome; "
+                            + "usando o passo Jogar aprendido.");
+                    chainSignatureBeforePlay = signatureOf(nodes);
+                    if (tapLearnedStep(nodes, step, false)) {
+                        chainPlayTaps = 1;
+                        chainPlayTappedAt = now;
+                        lastActionAt = now;
+                        removeBadge();
+                        scheduleCheck(500L);
+                        return;
+                    }
+                    diagTimed("Passo Jogar aprendido não casou.");
+                }
+            } else {
+                chainLearnedPlayTried = true;
+            }
+        }
+
+        // Search without exaggerating: scroll the game screen or explore the
+        // library (existing tabs/scrolling/search).
+        if (clickedGame || detail) {
+            long base = clickedGame && gameClickedAt > 0L
+                    ? gameClickedAt : chainGameHubFirstSeenAt;
+            if (now - base > 2500L && detailScrolls < 6
+                    && now - lastActionAt >= ACTION_THROTTLE_MS) {
+                boolean horizontal = detailScrolls % 2 == 1;
+                if (scroll(root, nodes, horizontal)) {
+                    detailScrolls++;
+                    lastActionAt = now;
+                    diagTimed("Rolou a tela do jogo procurando Jogar ("
+                            + detailScrolls + ").");
+                    scheduleCheck(500L);
+                    return;
+                }
+            }
+        } else if (game == null && elapsed >= 1200L
+                && now - lastActionAt >= 650L) {
+            if (nextExplorationAction(root, nodes, now)) {
+                lastActionAt = now;
+                scheduleCheck(600L);
+                return;
+            }
+        }
+
+        if (elapsed > CHAIN_PLAY_WAIT_MS) {
+            finishAuto(false, "botão Jogar não apareceu no GameHub em "
+                    + (CHAIN_PLAY_WAIT_MS / 1000) + "s");
+            return;
+        }
+        scheduleCheck(250L);
+    }
+
+    /** Shortcut did not solve it: old fallback, inside GameHub. */
+    private void fallbackToGameHub(String reason) {
+        if (route == ROUTE_GAMEHUB) {
+            finishAuto(false, reason);
+            return;
+        }
+        route = ROUTE_GAMEHUB;
+        chainFromShortcut = false;
+        chainPlayTaps = 0;
+        chainGameHubFirstSeenAt = 0L;
+        gameHubRouteStartedAt = System.currentTimeMillis();
+        routeStartedAt = gameHubRouteStartedAt;
+        firstWindowAt = 0L;
+        stableSince = 0L;
+        lastSignature = "";
+        initialWaitDone = false;
+        lastActionAt = 0L;
+        clickedGame = false;
+        gameClickedAt = 0L;
+        verticalScrolls = 0;
+        horizontalScrolls = 0;
+        detailScrolls = 0;
+        tabsTried.clear();
+        searchStage = 0;
+        exhaustedSince = 0L;
+        learnedIndex = 0;
+        learnedStepStartedAt = 0L;
+        learnedFailed = false;
+        learnedDone = false;
+        learnedAwaitingChange = false;
+        learnedFailedAt = 0L;
+        learnedRetries = 0;
+        learnedTriedLabel = false;
+        // The fallback gets its own time, without inheriting the shortcut clock.
+        deadline = System.currentTimeMillis() + ACTIVE_TIMEOUT_MS;
+        loadedUntil = deadline;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(KEY_UNTIL, deadline).apply();
+        diagTimed("Rota do atalho não resolveu (" + reason
+                + "; páginas viradas: " + homePagesSwiped
+                + "). Reserva: abrir dentro do GameHub.");
+        showBadge(badgeForRoute());
+        openTargetApp();
+        scheduleCheck(300L);
+    }
+
+    private void step(AccessibilityNodeInfo root) {
+        long now = System.currentTimeMillis();
+        diagStart();
+        List<AccessibilityNodeInfo> nodes = collect(root);
+        try {
+            if (chainFromShortcut) {
+                stepChain(root, nodes, now);
+                return;
+            }
+            if (!waitForStableScreen(nodes, now)) {
+                scheduleCheck(200L);
+                return;
+            }
+
+            // 1) Learned path, if there is one: fast and capped. If it does not
+            // work within a few seconds, stop and offer to reteach —
+            // never fall back to the slow generic search.
+            if (!learnedSteps.isEmpty() && !learnedDone && !learnedFailed) {
+                if (replayLearnedStep(nodes, now)) return;
+                if (!learnedFailed && !learnedDone) {
+                    scheduleCheck(200L);
+                    return;
+                }
+            }
+            if (!learnedSteps.isEmpty()
+                    && now - gameHubRouteStartedAt > LEARNED_BUDGET_MS) {
+                finishAuto(false, "caminho aprendido não entrou em "
+                        + (LEARNED_BUDGET_MS / 1000) + "s");
+                return;
+            }
+            if (learnedFailed && learnedFailedAt > 0L
+                    && now - learnedFailedAt > LEARNED_QUICK_FALLBACK_MS) {
+                finishAuto(false, "caminho aprendido não mudou a tela");
+                return;
+            }
+
+            // 2) Generic automation.
+            NodeMatch play = findPlayButton(nodes);
+            NodeMatch game = clickedGame ? null : findGame(nodes);
+            NodeMatch install = findInstallButton(nodes);
+
+            if (clickedGame) {
+                if (play != null && now - gameClickedAt >= 400L) {
+                    diag("Achou o botão \"" + play.label + "\" e tocou.");
+                    if (tap(play.node)) {
+                        finishAuto(true, "");
+                        return;
+                    }
+                }
+                if (play == null && install != null
+                        && now - gameClickedAt > 1800L) {
+                    diag("Na tela do jogo só apareceu \"" + install.label
+                            + "\" (instalar/baixar), sem botão Jogar.");
+                    finishAuto(false, "jogo parece não estar instalado "
+                            + "no GameHub");
+                    return;
+                }
+                if (now - gameClickedAt > 1800L && detailScrolls < 8
+                        && now - lastActionAt >= ACTION_THROTTLE_MS) {
+                    boolean horizontal = detailScrolls % 2 == 1;
+                    if (scroll(root, nodes, horizontal)) {
+                        detailScrolls++;
+                        lastActionAt = now;
+                        diag("Rolou a tela do jogo procurando Jogar ("
+                                + detailScrolls + ").");
+                    }
+                }
+                scheduleCheck(CHECK_EVERY_MS);
+                return;
+            }
+
+            if (play != null && (game == null || looksLikeDetailScreen(nodes))) {
+                diag("Já estava na tela do jogo; tocou em \""
+                        + play.label + "\".");
+                if (tap(play.node)) {
+                    finishAuto(true, "");
+                    return;
+                }
+            }
+
+            if (game != null) {
+                if (now - lastActionAt < ACTION_THROTTLE_MS) {
+                    scheduleCheck(CHECK_EVERY_MS);
+                    return;
+                }
+                diag("Achou o jogo na tela (\"" + game.label + "\") e tocou.");
+                if (tap(game.node)) {
+                    clickedGame = true;
+                    gameClickedAt = now;
+                    lastActionAt = now;
+                    detailScrolls = 0;
+                    scheduleCheck(600L);
+                    return;
+                }
+            }
+
+            if (now - lastActionAt < ACTION_THROTTLE_MS) {
+                scheduleCheck(CHECK_EVERY_MS);
+                return;
+            }
+            if (nextExplorationAction(root, nodes, now)) {
+                lastActionAt = now;
+                scheduleCheck(700L);
+                return;
+            }
+
+            // Nothing else to try on this screen: wait for it to load a bit
+            // more and give up before the total timeout if nothing changes.
+            if (exhaustedSince == 0L) exhaustedSince = now;
+            if (now - exhaustedSince > 6000L
+                    && now - gameHubRouteStartedAt > 18000L) {
+                finishAuto(false, "não achou o jogo nem o botão Jogar "
+                        + "na biblioteca/busca do GameHub");
+                return;
+            }
+            scheduleCheck(CHECK_EVERY_MS);
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) recycle(node);
+        }
+    }
+
+    /**
+     * Waits only for the essentials before acting (v9). With a learned
+     * path: GameHub window in the foreground with some content, cap of
+     * ~1.5s — without requiring a "stable screen" (a loading animation
+     * changes the signature nonstop and stalled v8 for up to 7-12s).
+     * Without a learned path: reasonable content and a moment of
+     * stability, with caps much smaller than v8's.
+     */
+    private boolean waitForStableScreen(List<AccessibilityNodeInfo> nodes,
+                                        long now) {
+        if (initialWaitDone) return true;
+        if (firstWindowAt == 0L) {
+            firstWindowAt = now;
+            stableSince = now;
+            diagTimed("GameHub em primeiro plano (" + nodes.size()
+                    + " elementos).");
+        }
+        if (!learnedSteps.isEmpty()) {
+            boolean someContent = nodes.size() >= 6;
+            if ((someContent && now - firstWindowAt >= 250L)
+                    || now - firstWindowAt >= 1500L) {
+                initialWaitDone = true;
+                diagTimed("Começando o caminho aprendido ("
+                        + nodes.size() + " elementos).");
+                return true;
+            }
+            return false;
+        }
+        String signature = signatureOf(nodes);
+        if (!signature.equals(lastSignature)) {
+            lastSignature = signature;
+            stableSince = now;
+        }
+        boolean meaningful = nodes.size() >= 12;
+        boolean stable = now - stableSince >= 350L;
+        boolean waitedEnough = now - firstWindowAt >= (meaningful ? 2500L : 5000L);
+        if ((meaningful && stable && now - firstWindowAt >= 500L)
+                || waitedEnough) {
+            initialWaitDone = true;
+            diagTimed("Tela carregada (" + nodes.size()
+                    + " elementos). Procurando o jogo.");
+            return true;
+        }
+        return false;
+    }
+
+    private String signatureOf(List<AccessibilityNodeInfo> nodes) {
+        int hash = nodes.size();
+        int sampled = 0;
+        for (AccessibilityNodeInfo node : nodes) {
+            String label = normalize(textOf(node.getText()) + " "
+                    + textOf(node.getContentDescription()));
+            if (!label.isEmpty()) {
+                hash = hash * 31 + label.hashCode();
+                if (++sampled >= 60) break;
+            }
+        }
+        return hash + ":" + nodes.size();
+    }
+
+    /**
+     * One step of the learned path (v9: fast). Taps the exact taught
+     * position, waits for the screen to change OR ~1.1s (whichever comes
+     * first), tries once more if nothing changes and, if it persists, gives
+     * up within a few seconds to offer reteaching — with no long generic
+     * search. Returns true if the attempt ended or an action was fired.
+     */
+    private boolean replayLearnedStep(List<AccessibilityNodeInfo> nodes,
+                                      long now) {
+        if (learnedIndex >= learnedSteps.size()) {
+            learnedDone = true;
+            finishAuto(true, "");
+            return true;
+        }
+        LearnedStep step = learnedSteps.get(learnedIndex);
+        boolean lastStep = learnedIndex >= learnedSteps.size() - 1;
+
+        // Waiting for the screen to change after this step's tap.
+        if (learnedAwaitingChange) {
+            String signature = signatureOf(nodes);
+            boolean changed = !signature.equals(learnedSignatureBefore);
+            long waited = now - learnedTappedAt;
+            if (changed && waited >= 200L) {
+                diagTimed("Passo " + (learnedIndex + 1)
+                        + " repetido: a tela mudou em " + waited + "ms.");
+                return advanceLearnedStep(step, now, true);
+            }
+            // Last tap (Play): the game screen may take a while to switch
+            // windows; after ~900ms it ends silently instead of
+            // looking for a generic button.
+            if (lastStep && waited >= 900L) {
+                diagTimed("Último toque aprendido feito; encerrando.");
+                learnedAwaitingChange = false;
+                learnedDone = true;
+                finishAuto(true, "");
+                return true;
+            }
+            long limit = learnedRetries < 1 ? 1100L : 900L;
+            if (waited < limit) return false;
+            if (learnedRetries < 1) {
+                learnedRetries++;
+                diagTimed("Passo " + (learnedIndex + 1)
+                        + ": a tela não mudou em " + waited
+                        + "ms; tentando de novo.");
+                learnedSignatureBefore = signature;
+                learnedTappedAt = now;
+                if (tapLearnedStep(nodes, step, true)) {
+                    lastActionAt = now;
+                    scheduleCheck(200L);
+                    return true;
+                }
+                return false;
+            }
+            learnedAwaitingChange = false;
+            learnedFailed = true;
+            learnedFailedAt = now;
+            clickedGame = learnedIndex > 0;
+            if (clickedGame) gameClickedAt = now;
+            diagTimed("Caminho aprendido não mudou a tela no passo "
+                    + (learnedIndex + 1)
+                    + "; busca rápida de até "
+                    + (LEARNED_QUICK_FALLBACK_MS / 1000) + "s e para.");
+            return false;
+        }
+
+        if (learnedStepStartedAt == 0L) {
+            learnedStepStartedAt = now;
+            learnedRetries = 0;
+            learnedTriedLabel = false;
+            diagTimed("Repetindo caminho aprendido: passo "
+                    + (learnedIndex + 1) + " de " + learnedSteps.size()
+                    + " (" + step.source + ", tela gravada "
+                    + step.screenW + "x" + step.screenH + ").");
+        }
+
+        // Waits only for the screen to rotate to the teaching orientation (cap ~2s).
+        Point real = realScreenSize();
+        boolean recordedLandscape = step.screenW > step.screenH;
+        boolean currentLandscape = real.x > real.y;
+        boolean sameSize = step.screenW == real.x && step.screenH == real.y;
+        if (step.screenW > 0 && !sameSize
+                && recordedLandscape != currentLandscape
+                && now - gameHubRouteStartedAt < 2000L) {
+            if (!learnedOrientationWaitLogged) {
+                learnedOrientationWaitLogged = true;
+                diagTimed("Esperando a tela girar para a orientação "
+                        + "do ensino.");
+            }
+            return false;
+        }
+
+        // Between steps: 500-800ms since the previous tap, never the
+        // seconds recorded in v8.
+        if (learnedIndex > 0 && lastActionAt > 0L) {
+            long gap = Math.max(500L, Math.min(800L, step.delayMs));
+            if (now < lastActionAt + gap) return false;
+        }
+
+        learnedSignatureBefore = signatureOf(nodes);
+        if (tapLearnedStep(nodes, step, false)) {
+            learnedAwaitingChange = true;
+            learnedTappedAt = now;
+            lastActionAt = now;
+            scheduleCheck(200L);
+            return true;
+        }
+        if (now - learnedStepStartedAt >= 2500L) {
+            learnedFailed = true;
+            learnedFailedAt = now;
+            diagTimed("Caminho aprendido não casou no passo "
+                    + (learnedIndex + 1) + "; busca rápida e para.");
+        }
+        return false;
+    }
+
+    /** Taps a learned step: exact taught position first. */
+    private boolean tapLearnedStep(List<AccessibilityNodeInfo> nodes,
+                                   LearnedStep step, boolean retry) {
+        float[] point = transformStepPoint(step);
+        if (retry && !learnedTriedLabel
+                && (!step.label.isEmpty() || !step.desc.isEmpty())) {
+            NodeMatch match = findByLabel(nodes, step.label, step.desc);
+            if (match != null) {
+                learnedTriedLabel = true;
+                if (tap(match.node)) {
+                    diagTimed("Passo " + (learnedIndex + 1)
+                            + ": tocou em \"" + match.label + "\".");
+                    return true;
+                }
+            }
+        }
+        if (point != null) {
+            if (gestureTap(point[0], point[1],
+                    "passo " + (learnedIndex + 1))) {
+                diagTimed("Passo " + (learnedIndex + 1)
+                        + ": tocou na posição aprendida ("
+                        + Math.round(point[0]) + ","
+                        + Math.round(point[1]) + ").");
+                return true;
+            }
+        }
+        if (!learnedTriedLabel
+                && (!step.label.isEmpty() || !step.desc.isEmpty())) {
+            NodeMatch match = findByLabel(nodes, step.label, step.desc);
+            if (match != null) {
+                learnedTriedLabel = true;
+                if (tap(match.node)) {
+                    diagTimed("Passo " + (learnedIndex + 1)
+                            + ": tocou em \"" + match.label + "\".");
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean advanceLearnedStep(LearnedStep step, long now,
+                                       boolean screenChanged) {
+        learnedAwaitingChange = false;
+        learnedIndex++;
+        learnedStepStartedAt = 0L;
+        learnedRetries = 0;
+        learnedTriedLabel = false;
+        if (learnedIndex >= learnedSteps.size()) {
+            // Learned path finished (it was taught up to Play):
+            // ends silently, without looking for a generic button afterwards.
+            learnedDone = true;
+            diagTimed("Caminho aprendido repetido até o fim.");
+            finishAuto(true, "");
+            return true;
+        }
+        scheduleCheck(200L);
+        return true;
+    }
+
+    /**
+     * Exploration when the game is not visible: library tab, vertical/
+     * horizontal scrolling, GameHub search, other tabs.
+     */
+    private boolean nextExplorationAction(AccessibilityNodeInfo root,
+                                          List<AccessibilityNodeInfo> nodes,
+                                          long now) {
+        // Preferred library tab, if it exists and has not been tried yet.
+        NodeMatch tab = findTab(nodes, true);
+        if (tab != null) {
+            tabsTried.add(normalize(tab.label));
+            diag("Tocou na aba \"" + tab.label + "\".");
+            if (tap(tab.node)) return true;
+        }
+        if (verticalScrolls < 4) {
+            if (scroll(root, nodes, false)) {
+                verticalScrolls++;
+                diag("Rolou a biblioteca para baixo (" + verticalScrolls + ").");
+                return true;
+            }
+            verticalScrolls = 4;
+        }
+        if (horizontalScrolls < 4) {
+            if (scroll(root, nodes, true)) {
+                horizontalScrolls++;
+                diag("Rolou a biblioteca para o lado (" + horizontalScrolls + ").");
+                return true;
+            }
+            horizontalScrolls = 4;
+        }
+        if (searchStage < 3 && trySearch(nodes, now)) {
+            return true;
+        }
+        NodeMatch otherTab = findTab(nodes, false);
+        if (otherTab != null) {
+            tabsTried.add(normalize(otherTab.label));
+            // New tab: worth scrolling and searching again in it.
+            verticalScrolls = Math.min(verticalScrolls, 2);
+            horizontalScrolls = Math.min(horizontalScrolls, 2);
+            if (searchStage >= 3) searchStage = 0;
+            diag("Tocou na aba \"" + otherTab.label + "\".");
+            if (tap(otherTab.node)) return true;
+        }
+        if (verticalScrolls + horizontalScrolls < 16) {
+            boolean horizontal = (verticalScrolls + horizontalScrolls) % 2 == 1;
+            if (scroll(root, nodes, horizontal)) {
+                if (horizontal) horizontalScrolls++; else verticalScrolls++;
+                diag("Continuou rolando a biblioteca procurando o jogo.");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------ search
+
+    private boolean trySearch(List<AccessibilityNodeInfo> nodes, long now) {
+        if (searchStage == 0) {
+            AccessibilityNodeInfo field = findSearchField(nodes);
+            if (field != null) {
+                if (fillSearchField(field)) {
+                    searchStage = 2;
+                    searchStageAt = now;
+                    diag("Usou a busca do GameHub com o nome do jogo.");
+                    return true;
+                }
+                searchStage = 3;
+                diag("Achou a busca do GameHub, mas não conseguiu preencher.");
+                return false;
+            }
+            NodeMatch button = findSearchButton(nodes);
+            if (button != null) {
+                searchStage = 1;
+                searchStageAt = now;
+                diag("Tocou na busca do GameHub (\"" + button.label + "\").");
+                return tap(button.node);
+            }
+            searchStage = 3;
+            diag("Não achou busca do GameHub nesta tela.");
+            return false;
+        }
+        if (searchStage == 1) {
+            AccessibilityNodeInfo field = findSearchField(nodes);
+            if (field != null) {
+                if (fillSearchField(field)) {
+                    searchStage = 2;
+                    searchStageAt = now;
+                    diag("Preencheu a busca do GameHub com o nome do jogo.");
+                    return true;
+                }
+                searchStage = 3;
+                return false;
+            }
+            if (now - searchStageAt > 2500L) {
+                searchStage = 3;
+                diag("A busca do GameHub não abriu campo de texto.");
+            }
+            return false;
+        }
+        if (searchStage == 2) {
+            // Confirms the search (keyboard enter) and then only looks for the
+            // result in the next checks.
+            submitSearch(nodes);
+            searchStage = 3;
+            diag("Confirmou a busca e procurou o resultado.");
+            return true;
+        }
+        return false;
+    }
+
+    private AccessibilityNodeInfo findSearchField(
+            List<AccessibilityNodeInfo> nodes) {
+        AccessibilityNodeInfo anyEditable = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isEnabled()
+                    || node.isPassword()) continue;
+            String cls = textOf(node.getClassName())
+                    .toLowerCase(Locale.ROOT);
+            boolean editable = node.isEditable() || cls.contains("edittext");
+            if (!editable) continue;
+            String label = normalize(textOf(node.getText()) + " "
+                    + textOf(node.getContentDescription()) + " "
+                    + textOf(node.getHintText()));
+            if (isForbidden(label) || label.contains("senha")
+                    || label.contains("password") || label.contains("email")
+                    || label.contains("usuario") || label.contains("username")) {
+                continue;
+            }
+            if (label.contains("buscar") || label.contains("search")
+                    || label.contains("pesquisar") || label.contains("procurar")
+                    || label.isEmpty()) {
+                return node;
+            }
+            if (anyEditable == null) anyEditable = node;
+        }
+        return anyEditable;
+    }
+
+    private NodeMatch findSearchButton(List<AccessibilityNodeInfo> nodes) {
+        String[] labels = {"buscar", "search", "pesquisar", "procurar",
+                "buscar jogo", "search games", "pesquisar jogo"};
+        NodeMatch best = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isEnabled()
+                    || node.isEditable()) continue;
+            String text = normalize(textOf(node.getText()));
+            String desc = normalize(textOf(node.getContentDescription()));
+            for (String label : labels) {
+                if (text.equals(label) || desc.equals(label)
+                        || desc.startsWith(label + " ")) {
+                    NodeMatch match = new NodeMatch();
+                    match.node = node;
+                    match.score = 100;
+                    match.label = firstNonEmpty(textOf(node.getText()),
+                            textOf(node.getContentDescription()));
+                    return match;
+                }
+            }
+            if (best == null && (desc.contains("search")
+                    || desc.contains("buscar"))) {
+                best = new NodeMatch();
+                best.node = node;
+                best.score = 50;
+                best.label = textOf(node.getContentDescription());
+            }
+        }
+        return best;
+    }
+
+    private boolean fillSearchField(AccessibilityNodeInfo field) {
+        try {
+            tap(field);
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            Bundle args = new Bundle();
+            args.putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    pendingName);
+            if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        // Fallback: paste, restoring the user's clipboard afterwards.
+        try {
+            ClipboardManager clipboard = (ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) return false;
+            final ClipData previous = clipboard.hasPrimaryClip()
+                    ? clipboard.getPrimaryClip() : null;
+            clipboard.setPrimaryClip(
+                    ClipData.newPlainText("jogo", pendingName));
+            boolean pasted = field.performAction(
+                    AccessibilityNodeInfo.ACTION_PASTE);
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    try {
+                        ClipboardManager cm = (ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (cm == null) return;
+                        if (previous != null) cm.setPrimaryClip(previous);
+                        else cm.setPrimaryClip(
+                                ClipData.newPlainText("", ""));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, 700L);
+            return pasted;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void submitSearch(List<AccessibilityNodeInfo> nodes) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.isVisibleToUser() || !node.isEditable()) continue;
+                try {
+                    if (node.performAction(
+                            AccessibilityNodeInfo.AccessibilityAction
+                                    .ACTION_IME_ENTER.getId())) {
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        // With no accessible enter, results usually appear while typing.
+    }
+
+    // ------------------------------------------------------------ finding nodes
+
+    private static class NodeMatch {
+        AccessibilityNodeInfo node;
+        int score;
+        String label = "";
+    }
+
+    private List<AccessibilityNodeInfo> collect(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> out = new ArrayList<AccessibilityNodeInfo>();
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<AccessibilityNodeInfo>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        while (!queue.isEmpty() && out.size() < MAX_NODES) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            out.add(node);
+            int count = node.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) queue.add(child);
+            }
+        }
+        while (!queue.isEmpty()) recycle(queue.poll());
+        return out;
+    }
+
+    /** Node text + description + direct children + parent, to match the title. */
+    private String combinedLabel(AccessibilityNodeInfo node) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(textOf(node.getText())).append(' ')
+                .append(textOf(node.getContentDescription()));
+        int count = Math.min(node.getChildCount(), 8);
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            sb.append(' ').append(textOf(child.getText()))
+                    .append(' ').append(textOf(child.getContentDescription()));
+            recycle(child);
+        }
+        AccessibilityNodeInfo parent = node.getParent();
+        if (parent != null) {
+            sb.append(' ').append(textOf(parent.getText()))
+                    .append(' ').append(textOf(parent.getContentDescription()));
+            recycle(parent);
+        }
+        return sb.toString();
+    }
+
+    private NodeMatch findGame(List<AccessibilityNodeInfo> nodes) {
+        NodeMatch best = null;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        long screenArea = (long) dm.widthPixels * dm.heightPixels;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || node.isEditable()) continue;
+            String cls = textOf(node.getClassName())
+                    .toLowerCase(Locale.ROOT);
+            if (cls.contains("edittext")) continue;
+            String own = firstNonEmpty(textOf(node.getText()),
+                    textOf(node.getContentDescription()));
+            String combined = combinedLabel(node);
+            String normalized = normalize(combined);
+            if (normalized.isEmpty() || isForbidden(normalize(own))
+                    || isTabLabel(normalized) || isSearchLabel(normalized)) {
+                continue;
+            }
+            int score = gameScore(normalized);
+            if (score <= 0) continue;
+            // A giant container only counts with an exact/strong match.
+            if (screenArea > 0 && area(node) > screenArea * 7 / 10
+                    && score < 90) continue;
+            if (best == null || score > best.score
+                    || (score == best.score && area(node) < area(best.node))) {
+                best = new NodeMatch();
+                best.node = node;
+                best.score = score;
+                best.label = own.isEmpty() ? pendingName : own.trim();
+            }
+        }
+        return best != null && best.score >= 65 ? best : null;
+    }
+
+    /** Scores how much a screen text looks like the game name. */
+    private int gameScore(String text) {
+        if (text == null || text.isEmpty() || pendingNormalized.isEmpty()) {
+            return 0;
+        }
+        if (isPlayLabel(text) || text.equals("gamehub")) return 0;
+        if (text.equals(pendingNormalized)) return 100;
+        if (text.contains(pendingNormalized)) return 92;
+        if (text.length() >= 8 && pendingNormalized.startsWith(text)) return 86;
+        String[] wanted = significantTokens(pendingNormalized);
+        if (wanted.length == 0) return 0;
+        if (wanted.length >= 2
+                && text.contains(wanted[0] + " " + wanted[1])) return 88;
+        String[] present = text.split(" ");
+        int matched = 0;
+        for (String token : wanted) {
+            for (String candidate : present) {
+                if (candidate.equals(token)
+                        || (candidate.length() >= 5
+                                && token.startsWith(candidate))) {
+                    matched++;
+                    break;
+                }
+            }
+        }
+        if (matched == wanted.length) return 82;
+        if (wanted.length >= 3 && matched >= wanted.length - 1) return 74;
+        if (wanted.length >= 2 && matched >= 2) return 68;
+        if (wanted[0].length() >= 5 && text.startsWith(wanted[0])) return 66;
+        return 0;
+    }
+
+    private String[] significantTokens(String normalized) {
+        List<String> out = new ArrayList<String>();
+        for (String token : normalized.split(" ")) {
+            if (token.length() <= 2) continue;
+            if (token.equals("edition") || token.equals("edicao")
+                    || token.equals("remastered") || token.equals("complete")
+                    || token.equals("goty")) continue;
+            out.add(token);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private NodeMatch findPlayButton(List<AccessibilityNodeInfo> nodes) {
+        NodeMatch best = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isEnabled()) continue;
+            String text = normalize(textOf(node.getText()));
+            String desc = normalize(textOf(node.getContentDescription()));
+            int score = 0;
+            String label = "";
+            if (isPlayLabel(text)) {
+                score = playScore(text);
+                label = textOf(node.getText());
+            }
+            if (isPlayLabel(desc) && playScore(desc) > score) {
+                score = playScore(desc);
+                label = textOf(node.getContentDescription());
+            }
+            if (score <= 0 || isForbidden(text) || isForbidden(desc)) continue;
+            if (best == null || score > best.score
+                    || (score == best.score && area(node) < area(best.node))) {
+                best = new NodeMatch();
+                best.node = node;
+                best.score = score;
+                best.label = label.trim();
+            }
+        }
+        return best;
+    }
+
+    private NodeMatch findInstallButton(List<AccessibilityNodeInfo> nodes) {
+        String[] labels = {"instalar", "install", "baixar", "download",
+                "instalar jogo", "baixar jogo", "download game"};
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isEnabled()) continue;
+            String text = normalize(textOf(node.getText()));
+            String desc = normalize(textOf(node.getContentDescription()));
+            for (String label : labels) {
+                if (text.equals(label) || desc.equals(label)) {
+                    NodeMatch match = new NodeMatch();
+                    match.node = node;
+                    match.score = 100;
+                    match.label = firstNonEmpty(textOf(node.getText()),
+                            textOf(node.getContentDescription())).trim();
+                    return match;
+                }
+            }
+        }
+        return null;
+    }
+
+    private NodeMatch findTab(List<AccessibilityNodeInfo> nodes,
+                              boolean preferredOnly) {
+        String[] preferred = {"meus jogos", "my games", "biblioteca",
+                "library", "jogos instalados", "installed games",
+                "installed", "instalados"};
+        String[] others = {"pc games", "jogos de pc", "jogos pc",
+                "meus jogos pc", "steam", "epic", "local games",
+                "jogos locais"};
+        String[] wanted = preferredOnly ? preferred : others;
+        for (String label : wanted) {
+            if (tabsTried.contains(label)) continue;
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.isVisibleToUser() || !node.isEnabled()
+                        || node.isEditable() || node.isSelected()) continue;
+                String text = normalize(textOf(node.getText()));
+                String desc = normalize(textOf(node.getContentDescription()));
+                if (text.equals(label) || desc.equals(label)) {
+                    NodeMatch match = new NodeMatch();
+                    match.node = node;
+                    match.score = 100;
+                    match.label = firstNonEmpty(textOf(node.getText()),
+                            textOf(node.getContentDescription())).trim();
+                    return match;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isTabLabel(String normalized) {
+        String[] labels = {"meus jogos", "my games", "biblioteca",
+                "library", "jogos instalados", "installed", "pc games",
+                "jogos de pc", "inicio", "home", "recomendados",
+                "recommended"};
+        for (String label : labels) {
+            if (normalized.equals(label)) return true;
+        }
+        return false;
+    }
+
+    private boolean isSearchLabel(String normalized) {
+        return normalized.equals("buscar") || normalized.equals("search")
+                || normalized.equals("pesquisar")
+                || normalized.equals("procurar");
+    }
+
+    /** Labels the automation never taps. */
+    private boolean isForbidden(String normalized) {
+        if (normalized == null || normalized.isEmpty()) return false;
+        String[] bad = {"comprar", "compra", "buy", "purchase", "login",
+                "sign in", "entrar na conta", "fazer login", "anuncio",
+                "configuracoes", "settings", "perfil", "profile",
+                "sair da conta", "logout", "excluir", "delete",
+                "assinar", "subscribe", "preco", "price", "pagamento",
+                "payment", "carteira", "wallet", "senha", "password"};
+        for (String term : bad) {
+            if (normalized.equals(term)
+                    || normalized.startsWith(term + " ")
+                    || normalized.contains(" " + term + " ")) return true;
+        }
+        return false;
+    }
+
+    private NodeMatch findByLabel(List<AccessibilityNodeInfo> nodes,
+                                  String label, String desc) {
+        String wantedLabel = normalize(label);
+        String wantedDesc = normalize(desc);
+        if (wantedLabel.isEmpty() && wantedDesc.isEmpty()) return null;
+        NodeMatch best = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isEnabled()) continue;
+            String text = normalize(textOf(node.getText()));
+            String description = normalize(textOf(node.getContentDescription()));
+            int score = 0;
+            if (!wantedLabel.isEmpty() && text.equals(wantedLabel)) score = 100;
+            if (!wantedDesc.isEmpty() && description.equals(wantedDesc)) {
+                score = Math.max(score, 100);
+            }
+            if (!wantedLabel.isEmpty() && !text.isEmpty()
+                    && (text.contains(wantedLabel)
+                            || wantedLabel.contains(text))) {
+                score = Math.max(score, 80);
+            }
+            if (!wantedDesc.isEmpty() && !description.isEmpty()
+                    && (description.contains(wantedDesc)
+                            || wantedDesc.contains(description))) {
+                score = Math.max(score, 80);
+            }
+            if (score <= 0 || isForbidden(text) || isForbidden(description)) {
+                continue;
+            }
+            if (best == null || score > best.score
+                    || (score == best.score && area(node) < area(best.node))) {
+                best = new NodeMatch();
+                best.node = node;
+                best.score = score;
+                best.label = firstNonEmpty(textOf(node.getText()),
+                        textOf(node.getContentDescription())).trim();
+            }
+        }
+        return best;
+    }
+
+    private boolean isPlayLabel(String normalized) {
+        if (normalized == null || normalized.isEmpty()
+                || normalized.length() > 32) return false;
+        if (normalized.contains("google") || normalized.contains("gameplay")
+                || normalized.contains("playlist")
+                || normalized.contains("player")
+                || normalized.contains("instalar")
+                || normalized.contains("install")
+                || normalized.contains("baixar")
+                || normalized.contains("download")) return false;
+        String[] labels = {
+                "jogar agora", "play now", "jogar", "play", "iniciar jogo",
+                "start game", "iniciar", "start", "continuar jogando",
+                "continuar", "resume", "launch game", "launch",
+                "abrir jogo", "abrir"
+        };
+        for (String label : labels) {
+            if (normalized.equals(label)) return true;
+            if (!label.equals("abrir") && !label.equals("play")
+                    && normalized.startsWith(label + " ")) return true;
+        }
+        return false;
+    }
+
+    private int playScore(String normalized) {
+        if (normalized.equals("jogar") || normalized.equals("play")
+                || normalized.equals("jogar agora")
+                || normalized.equals("play now")) return 100;
+        if (normalized.startsWith("jogar") || normalized.startsWith("play")) {
+            return 92;
+        }
+        if (normalized.startsWith("continuar")
+                || normalized.startsWith("resume")) return 84;
+        if (normalized.equals("abrir")) return 55;
+        return 75;
+    }
+
+    private boolean looksLikeDetailScreen(List<AccessibilityNodeInfo> nodes) {
+        String[] markers = {
+                "detalhes", "details", "sobre", "about", "requisitos",
+                "requirements", "configuracoes do jogo", "game settings",
+                "desinstalar", "uninstall", "versao", "version",
+                "desenvolvedor", "developer"
+        };
+        int found = 0;
+        boolean hasGameName = false;
+        for (AccessibilityNodeInfo node : nodes) {
+            String text = normalize(textOf(node.getText()) + " "
+                    + textOf(node.getContentDescription()));
+            if (!pendingNormalized.isEmpty()
+                    && text.contains(pendingNormalized)) {
+                hasGameName = true;
+            }
+            for (String marker : markers) {
+                if (text.equals(marker) || text.startsWith(marker + " ")) {
+                    found++;
+                    break;
+                }
+            }
+        }
+        return found >= 2 || (found >= 1 && hasGameName);
+    }
+
+    // ------------------------------------------------------------ tapping/scrolling
+
+    private boolean scroll(AccessibilityNodeInfo root,
+                           List<AccessibilityNodeInfo> nodes,
+                           boolean horizontal) {
+        AccessibilityNodeInfo best = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser() || !node.isScrollable()) continue;
+            if (best == null || area(node) > area(best)) best = node;
+        }
+        if (best != null) {
+            try {
+                if (best.performAction(
+                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        Rect bounds = new Rect();
+        root.getBoundsInScreen(bounds);
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false;
+        if (horizontal) {
+            float y = bounds.top + bounds.height() * 0.55f;
+            return gesture(bounds.left + bounds.width() * 0.78f, y,
+                    bounds.left + bounds.width() * 0.22f, y, 340L);
+        }
+        float x = bounds.centerX();
+        return gesture(x, bounds.top + bounds.height() * 0.74f,
+                x, bounds.top + bounds.height() * 0.30f, 340L);
+    }
+
+    /** Taps the clickable ancestor or, if there is none, the node center. */
+    private boolean tap(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo current = node;
+        for (int depth = 0; depth < 8 && current != null; depth++) {
+            String label = normalize(textOf(current.getText()) + " "
+                    + textOf(current.getContentDescription()));
+            if (depth > 0 && isForbidden(label)) break;
+            if (current.isClickable() && current.isEnabled()) {
+                try {
+                    if (current.performAction(
+                            AccessibilityNodeInfo.ACTION_CLICK)) {
+                        if (current != node) recycle(current);
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                }
+                break;
+            }
+            AccessibilityNodeInfo parent = current.getParent();
+            if (current != node) recycle(current);
+            current = parent;
+        }
+        if (current != null && current != node) recycle(current);
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false;
+        return gestureTap(bounds.centerX(), bounds.centerY(), "nó");
+    }
+
+    /**
+     * A real tap at the screen coordinate: ~110ms press (custom screens
+     * ignore taps that are too short), single point, with a callback so
+     * diagnostics knows whether the system completed/cancelled it.
+     */
+    private boolean gestureTap(final float x, final float y,
+                               final String tag) {
+        try {
+            Path path = new Path();
+            path.moveTo(x, y);
+            path.lineTo(x, y);
+            GestureDescription description = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(
+                            path, 0L, 110L))
+                    .build();
+            return dispatchGesture(description,
+                    new GestureResultCallback() {
+                        @Override
+                        public void onCompleted(
+                                GestureDescription gestureDescription) {
+                            diagTimed("Gesto de toque (" + tag
+                                    + ") completado em (" + Math.round(x)
+                                    + "," + Math.round(y) + ").");
+                        }
+
+                        @Override
+                        public void onCancelled(
+                                GestureDescription gestureDescription) {
+                            diagTimed("Gesto de toque (" + tag
+                                    + ") CANCELADO pelo sistema em ("
+                                    + Math.round(x) + "," + Math.round(y)
+                                    + ").");
+                            if ("ensino".equals(tag)) {
+                                teachGestureCancelled = true;
+                            }
+                        }
+                    }, handler);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean gesture(float fromX, float fromY, float toX, float toY,
+                            long durationMs) {
+        try {
+            Path path = new Path();
+            path.moveTo(fromX, fromY);
+            path.lineTo(toX, toY);
+            GestureDescription description = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(
+                            path, 0L, durationMs))
+                    .build();
+            return dispatchGesture(description, null, null);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------ utilities
+
+    private static String firstNonEmpty(String a, String b) {
+        if (a != null && !a.trim().isEmpty()) return a;
+        return b != null ? b : "";
+    }
+
+    private static String textOf(CharSequence cs) {
+        return cs != null ? cs.toString() : "";
+    }
+
+    private static long area(AccessibilityNodeInfo node) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        long width = Math.max(0, bounds.width());
+        long height = Math.max(0, bounds.height());
+        return width == 0 || height == 0 ? Long.MAX_VALUE : width * height;
+    }
+
+    private static void recycle(AccessibilityNodeInfo node) {
+        if (node == null) return;
+        try {
+            node.recycle();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Lowercase, no accents/punctuation/ellipses, single spaces. */
+    static String normalize(String raw) {
+        if (raw == null) return "";
+        String n = raw.replace("…", " ").replace("...", " ");
+        n = Normalizer.normalize(n, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        n = n.toLowerCase(Locale.ROOT);
+        n = n.replace("&", " and ").replace("'", "");
+        n = n.replaceAll("[^a-z0-9]+", " ").trim().replaceAll("\\s+", " ");
+        return n;
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "author": "Danilo",
+  "build": {
+    "appId": "com.danilo.markpc",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/splash_art.jpg",
+      "package.json"
+    ],
+    "portable": {
+      "artifactName": "M.A.R.K.exe"
+    },
+    "productName": "M.A.R.K",
+    "win": {
+      "artifactName": "M.A.R.K.exe",
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "portable"
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "afterPack": "afterPack.js"
+  },
+  "description": "M.A.R.K — Stark Hub for PC: personal game hub (Steam, .exe and emulators)",
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^24.13.3",
+    "resedit": "^3.1.1"
+  },
+  "license": "MIT",
+  "main": "main.js",
+  "name": "mark-pc",
+  "scripts": {
+    "dist": "electron-builder --win portable --x64",
+    "pack": "electron-builder --win dir --x64",
+    "start": "electron ."
+  },
+  "version": "1.0.0"
+}
