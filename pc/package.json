@@ -1,6 +1,7 @@
 {
   "author": "Danilo",
   "build": {
+    "afterPack": "afterPack.js",
     "appId": "com.danilo.markpc",
     "asar": true,
     "files": [
@@ -13,12 +14,29 @@
       "package.json",
       "assets/icon.png"
     ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "M.A.R.K-Setup.exe",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "installerHeaderIcon": "assets/icon.ico",
+      "installerIcon": "assets/icon.ico",
+      "language": "1046",
+      "oneClick": false,
+      "perMachine": false,
+      "shortcutName": "M.A.R.K",
+      "uninstallerIcon": "assets/icon.ico",
+      "warningsAsErrors": false
+    },
     "portable": {
       "artifactName": "M.A.R.K.exe"
     },
     "productName": "M.A.R.K",
     "win": {
       "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
       "target": [
         {
           "arch": [
@@ -32,25 +50,7 @@
           ],
           "target": "portable"
         }
-      ],
-      "signAndEditExecutable": false
-    },
-    "afterPack": "afterPack.js",
-    "nsis": {
-      "artifactName": "M.A.R.K-Setup.exe",
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "M.A.R.K",
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico",
-      "installerHeaderIcon": "assets/icon.ico",
-      "deleteAppDataOnUninstall": false,
-      "include": "build/installer.nsh",
-      "language": "1046",
-      "warningsAsErrors": false
+      ]
     }
   },
   "description": "M.A.R.K — Stark Hub for PC: personal game hub (Steam, .exe and emulators)",
@@ -64,10 +64,10 @@
   "name": "mark-pc",
   "scripts": {
     "dist": "electron-builder --win nsis portable --x64",
-    "pack": "electron-builder --win dir --x64",
-    "start": "electron .",
     "dist:installer": "electron-builder --win nsis --x64",
-    "dist:portable": "electron-builder --win portable --x64"
+    "dist:portable": "electron-builder --win portable --x64",
+    "pack": "electron-builder --win dir --x64",
+    "start": "electron ."
   },
-  "version": "1.3.0"
+  "version": "1.4.0"
 }

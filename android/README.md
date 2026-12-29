@@ -2,17 +2,18 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · version 18.0 (versionCode 18)
+- Package: `com.danilo.starkgamehub` · version 20.0 (versionCode 20)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
 launching works, privacy and limitations.
 
-## Universal emulator catalog (v17)
+## Universal emulator catalog (v20)
 
-18 systems, driven by one data table in `Catalog.java`: PSP, PS2, PS1,
+20 systems, driven by one data table in `Catalog.java`: PSP, PS2, PS1,
 Nintendo 3DS, Nintendo DS, Game Boy Advance, Game Boy Color, Game Boy,
-SNES, NES, Nintendo 64, GameCube, Wii, Mega Drive/Genesis, Sega 32X,
+SNES, NES, Nintendo 64, GameCube, Wii, Nintendo Switch,
+Mega Drive/Genesis, Sega 32X,
 Master System, Sega Saturn and Sega Dreamcast. Each entry carries the
 system's unique extensions, identifying folder names, known emulators
 (package + launch mode), RetroArch core and Libretro cover folder — a
@@ -22,18 +23,24 @@ Detection when scanning a folder: a unique extension decides alone; a
 shared extension (`.iso`, `.bin`, `.zip`, `.chd`…) is decided by the
 folder name closest to the file; ambiguous with no clue asks once per
 folder, and any game can be fixed manually (long-press → system).
-Launching prefers the dedicated emulator (PPSSPP, ARMSX2/NetherSX2,
+Launching prefers the dedicated emulator (PPSSPP, Vita3K by title ID,
+ARMSX2/NetherSX2,
 DuckStation/ePSXe, Azahar, melonDS/DraStic, My Boy!/Pizza Boy,
-Snes9x EX+, NES.emu, M64Plus FZ, Dolphin, MD.emu, Yaba Sanshiro 2,
+Snes9x EX+, NES.emu, M64Plus FZ, Dolphin, Eden, MD.emu, Yaba Sanshiro 2,
 Flycast), then RetroArch with the right core, then a message saying
 what to install.
 
 Honest limits: **PS3 does not run on Android** (a PS3 folder only
-produces an explanation); **PS2/GameCube/Wii have no RetroArch
-fallback** on Android (no reliable ARM core); **32X is RetroArch +
-PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
+produces an explanation; on PC it is RPCS3); **PS Vita games must be
+installed inside Vita3K first** — a `.psvita` title-ID file launches
+the installed game, a bare `.vpk`/`.pkg` opens Vita3K to install it;
+**Nintendo Switch is heavy on a phone** (Eden, keys/firmware from your
+own Switch, light games only on an S20 FE); **PS2/GameCube/Wii have
+no RetroArch fallback** on Android (no reliable ARM core); **32X is
+RetroArch + PicoDrive only**. M.A.R.K provides no ROMs, BIOS, keys or
+firmware.
 
-## Console mode + calm loading screen (v17, rebuilt v18/v19)
+## Console mode + calm loading screen (v17, rebuilt v18/v19/v20)
 
 - **Console mode (home screen):** round button → *"Modo console (tela
   inicial)"* ("Console mode (home screen)") makes M.A.R.K the home
@@ -69,7 +76,15 @@ PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
   combines window bounds/title/events, visible nodes only, an
   in-memory frame probe (no image saved or sent), the teach/manual
   signature, and a timed exit when no strong contrary signal
-  (visible, dense Play/GameHub UI) remains.
+  (visible, dense Play/GameHub UI) remains. **v20** fixes leaving at
+  the wrong moment: the hidden GameHub details screen could score as
+  "game running" in under a second, so confirmation now needs a
+  minimum coverage time per kind of proof, sustained checks, and a
+  signature that only counts/saves with discriminating evidence; a
+  visible Play button holds the timed exit, the screen still leaves
+  on its own without a strong contrary signal (about 13–20 s), and
+  the failure screen has a *"Copiar diagnóstico"* (Copy diagnostic)
+  button with the conclusion at the top.
 
 ## Building
 

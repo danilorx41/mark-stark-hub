@@ -18,26 +18,29 @@ import android.view.View;
 /**
  * Calm loading screen for the GameHub automatic opening.
  *
- * It covers the scramble (home screen -> shortcut -> GameHub ->
- * Play) with the black-and-white Superior Iron Man artwork
- * breathing slowly and "Abrindo {jogo}…" ("Opening {game}…")
- * underneath. No frantic spinner. A simple tap only shows the
- * exit hint; holding cancels; on failure, a short message and a
+ * It covers the "scramble" (home screen -> shortcut -> GameHub ->
+ * Play) with the black-and-white Superior Iron Man artwork breathing
+ * slowly and "Abrindo {jogo}…" ("Opening {game}…") underneath. No
+ * frantic spinner. A simple tap only shows the exit hint; holding
+ * (long press) cancels; on failure, it shows a short message and a
+ * Close button.
  *
- * "Fechar" (Close) button. v18 (real user test: "it doesn't fit
- * well, a piece is missing"): geometry comes from LoadingLayout
- * — backdrop with overscan past the edges, whole uncropped
- * artwork and a text block anchored with a safe margin in
- * portrait and landscape. GameHubAutoService shows/hides it, in
- * a TYPE_ACCESSIBILITY_OVERLAY window at the real screen size.
+ * v18 (real user test: "it doesn't fit well, a piece is missing"):
+ * the geometry comes from LoadingLayout — backdrop with overscan
+ * past the edges, whole uncropped artwork and a text block anchored
+ * with a safe margin in portrait and landscape. GameHubAutoService
+ * shows/hides it, in a TYPE_ACCESSIBILITY_OVERLAY window at the real
+ * screen size.
  */
 public class LoadingView extends View {
 
     interface Listener {
-        /** Toque longo: cancelar a abertura e tirar a tela. */
+        /** Long press: cancel the opening and take the screen away. */
         void onCancelRequested();
-        /** Botão Fechar da tela de falha. */
+        /** Close button on the failure screen. */
         void onCloseRequested();
+        /** Copy-diagnostics button on the failure screen. */
+        void onCopyDiagnosticRequested();
     }
 
     private static final long LONG_PRESS_MS = 650L;
@@ -52,9 +55,17 @@ public class LoadingView extends View {
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect srcRect = new Rect();
     private final RectF dstRect = new RectF();
+    private final RectF shadowRect = new RectF();
+    private final RectF buttonRect = new RectF();
     private final Path clipPath = new Path();
+    private android.graphics.Typeface boldTypeface = null;
+    private android.graphics.Typeface normalTypeface = null;
+    private RadialGradient vignetteGradient = null;
+    private int vignetteW = 0;
+    private int vignetteH = 0;
 
     private String gameName = "";
+    private String statusText = "";
     private boolean failed = false;
     private String failTitle = "";
     private String failSub = "";
@@ -89,6 +100,7 @@ public class LoadingView extends View {
 
     void setGameName(String name) {
         gameName = name != null ? name.trim() : "";
+        statusText = "";
         failed = false;
         failTitle = "";
         failSub = "";
@@ -109,7 +121,20 @@ public class LoadingView extends View {
         return failed;
     }
 
-    /** Para o loop de animação (antes de remover a janela). */
+    /**
+     * Calm status line under the title (e.g. "Confirmando que
+     * o jogo entrou…", "Confirming the game has started…"). Without
+     * it, 10-20s of coverage look like a frozen screen. Only redraws
+     * when it changes.
+     */
+    void setStatusText(String status) {
+        String next = status != null ? status.trim() : "";
+        if (next.equals(statusText)) return;
+        statusText = next;
+        invalidate();
+    }
+
+    /** Stops the animation loop (before removing the window). */
     void stopAnimating() {
         stopped = true;
         removeCallbacks(longPressRunnable);
@@ -120,7 +145,7 @@ public class LoadingView extends View {
         super.onAttachedToWindow();
         stopped = false;
         startAt = SystemClock.uptimeMillis();
-        postInvalidateOnAnimation();
+        postInvalidateDelayed(33L);
     }
 
     @Override
@@ -143,13 +168,19 @@ public class LoadingView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         float density = getResources().getDisplayMetrics().density;
         switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_POINTER_DOWN:
+                downActive = false;
+                removeCallbacks(longPressRunnable);
+                return true;
             case MotionEvent.ACTION_DOWN:
                 downActive = true;
                 longPressFired = false;
                 downX = event.getX();
                 downY = event.getY();
                 removeCallbacks(longPressRunnable);
-                postDelayed(longPressRunnable, LONG_PRESS_MS);
+                if (!failed) {
+                    postDelayed(longPressRunnable, LONG_PRESS_MS);
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (downActive
@@ -163,7 +194,12 @@ public class LoadingView extends View {
                 removeCallbacks(longPressRunnable);
                 if (downActive && !longPressFired) {
                     LoadingLayout layout = layout();
-                    if (failed && layout.closeContains(
+                    if (failed && layout.copyContains(
+                            event.getX(), event.getY())) {
+                        if (listener != null) {
+                            listener.onCopyDiagnosticRequested();
+                        }
+                    } else if (failed && layout.closeContains(
                             event.getX(), event.getY())) {
                         if (listener != null) listener.onCloseRequested();
                     } else if (!failed) {
@@ -206,13 +242,16 @@ public class LoadingView extends View {
         drawArt(canvas, layout, t);
         drawBottom(canvas, layout, t, now);
 
-        if (!stopped) postInvalidateOnAnimation();
+        // ~30fps is enough for the calm breathing/pulse and saves CPU/GPU
+        // (and heat) while the game compiles underneath.
+        if (!stopped) postInvalidateDelayed(33L);
     }
 
     /**
      * Graphite/black backdrop covering the whole screen + overscan,
-     * with the artwork enlarged and heavily darkened as ambience
-     * plus a soft vignette. This is what guarantees no missing piece
+     * with the artwork enlarged and heavily darkened as ambience and
+     * a soft vignette. This is what guarantees "no missing piece"
+     * at the edges.
      */
     private void drawBackdrop(Canvas canvas, LoadingLayout layout) {
         float o = layout.overscan;
@@ -240,17 +279,24 @@ public class LoadingView extends View {
         }
 
         // Vignette: darker edges, breathing center.
-        float cx = layout.width / 2f;
-        float cy = layout.height * 0.42f;
-        float radius = Math.max(layout.width, layout.height) * 0.78f;
-        paint.setShader(new RadialGradient(cx, cy, radius,
-                Color.TRANSPARENT, Color.argb(190, 0, 0, 0),
-                Shader.TileMode.CLAMP));
+        if (vignetteGradient == null
+                || vignetteW != (int) layout.width
+                || vignetteH != (int) layout.height) {
+            vignetteW = (int) layout.width;
+            vignetteH = (int) layout.height;
+            float radius = Math.max(layout.width, layout.height)
+                    * 0.78f;
+            vignetteGradient = new RadialGradient(
+                    layout.width / 2f, layout.height * 0.42f, radius,
+                    Color.TRANSPARENT, Color.argb(190, 0, 0, 0),
+                    Shader.TileMode.CLAMP);
+        }
+        paint.setShader(vignetteGradient);
         canvas.drawRect(-o, -o, layout.width + o, layout.height + o, paint);
         paint.setShader(null);
     }
 
-    /** Arte inteira, com respiração leve, cantos arredondados e moldura. */
+    /** Whole artwork, with gentle breathing, rounded corners and frame. */
     private void drawArt(Canvas canvas, LoadingLayout layout, long t) {
         if (art == null || art.isRecycled()) return;
         float breathe = 1f + 0.012f
@@ -275,12 +321,12 @@ public class LoadingView extends View {
         // Soft offset shadow.
         paint.setColor(Color.argb(160, 0, 0, 0));
         float shadow = layout.unit * 0.014f;
-        RectF shadowRect = new RectF(dstRect);
+        shadowRect.set(dstRect);
         shadowRect.offset(shadow * 0.6f, shadow);
         canvas.drawRoundRect(shadowRect, layout.artCorner,
                 layout.artCorner, paint);
 
-        // Artwork clipped to rounded corners.
+        // Artwork clipped to the rounded corners.
         int save = canvas.save();
         clipPath.reset();
         clipPath.addRoundRect(dstRect, layout.artCorner,
@@ -289,7 +335,7 @@ public class LoadingView extends View {
         srcRect.set(0, 0, art.getWidth(), art.getHeight());
         bitmapPaint.setAlpha(255);
         canvas.drawBitmap(art, srcRect, dstRect, bitmapPaint);
-        // Very slow diagonal sheen sweeping the artwork.
+        // Very slow diagonal sheen sweeping across the artwork.
         float sweep = (float) ((t % 9000L) / 9000.0);
         float sx = dstRect.left - dw * 0.6f + sweep * dw * 2.2f;
         paint.setShader(new LinearGradient(sx, dstRect.top,
@@ -310,7 +356,7 @@ public class LoadingView extends View {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    /** Reator pulsando devagar + texto (ou falha + Fechar). */
+    /** Slowly pulsing reactor + text (or failure + Close). */
     private void drawBottom(Canvas canvas, LoadingLayout layout,
                             long t, long now) {
         float cx = layout.width / 2f;
@@ -347,7 +393,12 @@ public class LoadingView extends View {
                         Color.argb(255, 190, 195, 205), 235);
             }
             textPaint.clearShadowLayer();
-            drawCloseButton(canvas, layout);
+            drawButton(canvas, layout.copyLeft, layout.copyTop,
+                    layout.copyRight, layout.copyBottom,
+                    "Copiar diagnóstico", layout);
+            drawButton(canvas, layout.closeLeft, layout.closeTop,
+                    layout.closeRight, layout.closeBottom,
+                    "Fechar", layout);
             return;
         }
 
@@ -366,6 +417,10 @@ public class LoadingView extends View {
                     cx, layout.subBaseline, layout.subSize,
                     layout.textMaxWidth, false,
                     Color.argb(255, 190, 195, 205), (int) (230 * fade));
+        } else if (!statusText.isEmpty()) {
+            drawFittedText(canvas, statusText, cx, layout.subBaseline,
+                    layout.subSize, layout.textMaxWidth, false,
+                    Color.argb(255, 190, 195, 205), 220);
         }
         textPaint.clearShadowLayer();
         textPaint.setAlpha(255);
@@ -375,10 +430,16 @@ public class LoadingView extends View {
                                 float baseline, float size, float maxWidth,
                                 boolean bold, int color, int alpha) {
         if (text == null || text.isEmpty()) return;
-        textPaint.setTypeface(android.graphics.Typeface.create(
-                bold ? "sans-serif-condensed" : "sans-serif",
-                bold ? android.graphics.Typeface.BOLD
-                        : android.graphics.Typeface.NORMAL));
+        if (bold && boldTypeface == null) {
+            boldTypeface = android.graphics.Typeface.create(
+                    "sans-serif-condensed",
+                    android.graphics.Typeface.BOLD);
+        }
+        if (!bold && normalTypeface == null) {
+            normalTypeface = android.graphics.Typeface.create(
+                    "sans-serif", android.graphics.Typeface.NORMAL);
+        }
+        textPaint.setTypeface(bold ? boldTypeface : normalTypeface);
         textPaint.setLetterSpacing(bold ? 0.03f : 0f);
         textPaint.setTextSize(size);
         float tw = textPaint.measureText(text);
@@ -390,9 +451,11 @@ public class LoadingView extends View {
         canvas.drawText(text, cx, baseline, textPaint);
     }
 
-    private void drawCloseButton(Canvas canvas, LoadingLayout layout) {
-        RectF rect = new RectF(layout.closeLeft, layout.closeTop,
-                layout.closeRight, layout.closeBottom);
+    private void drawButton(Canvas canvas, float left, float top,
+                            float right, float bottom, String label,
+                            LoadingLayout layout) {
+        RectF rect = buttonRect;
+        rect.set(left, top, right, bottom);
         float radius = rect.height() / 2f;
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
@@ -404,19 +467,29 @@ public class LoadingView extends View {
         canvas.drawRoundRect(rect, radius, radius, paint);
         paint.setStyle(Paint.Style.FILL);
 
-        textPaint.setTypeface(android.graphics.Typeface.create(
-                "sans-serif", android.graphics.Typeface.BOLD));
-        textPaint.setTextSize(layout.unit * 0.042f);
+        if (boldTypeface == null) {
+            boldTypeface = android.graphics.Typeface.create(
+                    "sans-serif-condensed",
+                    android.graphics.Typeface.BOLD);
+        }
+        textPaint.setTypeface(boldTypeface);
+        float size = layout.unit * 0.042f;
+        textPaint.setTextSize(size);
         textPaint.setLetterSpacing(0.04f);
+        float tw = textPaint.measureText(label);
+        float maxW = rect.width() * 0.88f;
+        if (tw > maxW && tw > 0f) {
+            textPaint.setTextSize(size * maxW / tw);
+        }
         textPaint.setColor(Color.WHITE);
         textPaint.setAlpha(245);
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f;
-        canvas.drawText("Fechar", rect.centerX(), baseline, textPaint);
+        canvas.drawText(label, rect.centerX(), baseline, textPaint);
         textPaint.setAlpha(255);
     }
 
-    /** Reator arc simples, no mesmo desenho da abertura animada. */
+    /** Simple arc reactor, same drawing as the animated opening. */
     private void drawReactor(Canvas canvas, float cx, float cy, float r,
                              float alpha) {
         paint.setStyle(Paint.Style.FILL);

@@ -15,7 +15,10 @@
  *
  * An extension present in several systems is ambiguous: the folder
  * name decides; with no folder clue, the user chooses when adding.
- * No ROM/BIOS/key is provided by the app.
+ * Special case: .pkg is PS3 and PS Vita (and PS4, which has no system
+ * of its own here) — it stays in both catalogs, so the folder decides
+ * (ps3/ -> PS3, psvita/ -> PS Vita) and, with no clue, the user chooses.
+ * No ROM/BIOS/key/firmware is provided by the app.
  */
 const MARK_CATALOG = [
   { id: 'psp', name: 'PlayStation Portable', short: 'PSP',
@@ -27,9 +30,13 @@ const MARK_CATALOG = [
     folders: ['ps2', 'playstation 2', 'playstation2'],
     libretro: 'Sony - PlayStation 2', emulator: 'PCSX2' },
   { id: 'ps3', name: 'PlayStation 3', short: 'PS3',
-    exts: ['iso'],
+    exts: ['iso', 'pkg'],
     folders: ['ps3', 'playstation 3', 'playstation3'],
     libretro: 'Sony - PlayStation 3', emulator: 'RPCS3' },
+  { id: 'psvita', name: 'PlayStation Vita', short: 'PS Vita',
+    exts: ['vpk', 'pkg', 'psvita'],
+    folders: ['psvita', 'vita', 'playstation vita'],
+    libretro: 'Sony - PlayStation Vita', emulator: 'Vita3K' },
   { id: 'ps1', name: 'PlayStation 1', short: 'PS1',
     exts: ['cue', 'bin', 'chd', 'iso', 'pbp', 'm3u', 'ccd', 'img'],
     folders: ['ps1', 'psx', 'playstation 1', 'playstation1', 'playstation'],
@@ -74,6 +81,10 @@ const MARK_CATALOG = [
     exts: ['wbfs', 'rvz', 'iso', 'gcz', 'ciso', 'wad'],
     folders: ['wii', 'nintendo wii'],
     libretro: 'Nintendo - Wii', emulator: 'Dolphin' },
+  { id: 'switch', name: 'Nintendo Switch', short: 'Switch',
+    exts: ['nsp', 'xci', 'nca', 'nro'],
+    folders: ['switch', 'nintendo switch'],
+    libretro: 'Nintendo - Nintendo Switch', emulator: 'Eden' },
   { id: 'megadrive', name: 'Mega Drive / Genesis', short: 'Mega Drive',
     exts: ['md', 'gen', 'bin', 'smd', 'zip', '7z'],
     folders: ['mega drive', 'megadrive', 'genesis', 'md'],

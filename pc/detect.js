@@ -12,7 +12,7 @@ function segmentTokens(segment) {
   return String(segment).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
-/* System indicated by a folder name ("PS2", "snes roms"...), or null. */
+/* System indicated by a folder name ("PS2", "roms de snes"...), or null. */
 function hintFromSegment(segment) {
   const tokens = segmentTokens(segment);
   if (!tokens.length) return null;
@@ -28,7 +28,7 @@ function hintFromSegment(segment) {
       } else if (tokens.includes(aliasJoined)) {
         matched = true;
       } else if (aliasJoined.length >= 3 && joined.includes(aliasJoined)) {
-        matched = true; // "ps2roms", "romsps2", "mysnesgames"
+        matched = true; // "ps2roms", "romsps2", "meusjogosdesnes"
       }
       if (matched && (!best || aliasJoined.length > best.score)) {
         best = { id: sys.id, score: aliasJoined.length };
@@ -53,13 +53,23 @@ function candidatesForExt(ext) {
   return MARK_CATALOG.filter(s => s.exts.includes(ext)).map(s => s.id);
 }
 
-/* BIOS and companion tracks never enter the grid. */
+/* BIOS, keys, firmware and companion tracks never enter the grid. */
 function isSkippableFile(name) {
   const lower = name.toLowerCase();
   if (/bios/.test(lower)) return true;
   if (/^scph\d/.test(lower)) return true;              // PS1 BIOS
   if (/^dc_(boot|flash)\.bin$/.test(lower)) return true; // Dreamcast BIOS
   if (/^boot\.bin$/.test(lower)) return true;
+  // Switch keys (prod.keys, title.keys, keys.txt, keyset...) and
+  // firmware (firmware.zip etc.): never a game. Patterns target the
+  // key file itself, so as not to block a game with "Keys" in the title;
+  // without this, the firmware .zip would fall into the ambiguous group
+  // of systems that accept .zip.
+  if (/\.keys$/i.test(lower)) return true;
+  if (/(^|[^a-z0-9])keys?\.(txt|zip|rar|7z)$/i.test(lower)) return true;
+  if (/^(prod|title|master|header|console)[._\- ]?keys?\b/.test(lower)) return true;
+  if (/keyset/.test(lower)) return true;
+  if (/(^|[^a-z0-9])firmware([^a-z0-9]|$)/.test(lower)) return true;
   if (/\(track\s*\d+\)/i.test(name)) return true;      // .cue/.gdi track
   if (/^track\d+\./i.test(name)) return true;
   return false;
@@ -67,13 +77,13 @@ function isSkippableFile(name) {
 
 function prettyName(fileName) {
   let base = path.basename(fileName);
-  base = base.replace(/\.[a-z0-9]{2,4}$/i, '');
+  base = base.replace(/\.[a-z0-9]{2,6}$/i, ''); // {2,6}: .psvita has 6
   base = base.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
   base = base.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
   return base || path.basename(fileName);
 }
 function rawName(fileName) {
-  return path.basename(fileName).replace(/\.[a-z0-9]{2,4}$/i, '');
+  return path.basename(fileName).replace(/\.[a-z0-9]{2,6}$/i, '');
 }
 
 /* PS3 game folder (extracted disc or PSN): has the executable inside. */
@@ -86,16 +96,26 @@ function isPs3GameDir(dir) {
   return probes.some(p => { try { return fs.existsSync(p); } catch (e) { return false; } });
 }
 
+// Firmware/key folders are not scanned: Switch firmware is a pile of
+// .nca files (an extension that is also a game) and must not become a card.
 const SKIP_DIRS = new Set(['bios', 'node_modules', '__macosx',
-  '$recycle.bin', 'system volume information']);
+  '$recycle.bin', 'system volume information',
+  'firmware', 'firmwares', 'keys', 'keyset']);
+function isSkippableDir(name) {
+  const lower = String(name).toLowerCase();
+  if (SKIP_DIRS.has(lower)) return true;
+  if (/(^|[^a-z0-9])firmware([^a-z0-9]|$)/.test(lower)) return true;
+  if (/(^|[^a-z0-9])keys$/.test(lower)) return true; // "switch keys", "prod.keys"
+  return false;
+}
 const MAX_DEPTH = 5;
 const MAX_ENTRIES = 5000;
 
 /*
  * Scans the chosen folder (and subfolders) and returns the games found:
  *   { path, name, rawName, ext, isFolder, systemId, candidates, hint }
- * systemId null = ambiguous (extension of several systems, no folder
- * clue): the user chooses the system before adding.
+ * systemId null = ambiguous (extension shared by several systems, no
+ * folder clue): the user chooses the system before adding.
  */
 function scanRomFolder(root) {
   const entries = [];
@@ -141,7 +161,7 @@ function scanRomFolder(root) {
       const full = path.join(dir, f.name);
       if (f.isDirectory()) {
         const lower = f.name.toLowerCase();
-        if (depth >= MAX_DEPTH || lower.startsWith('.') || SKIP_DIRS.has(lower)) continue;
+        if (depth >= MAX_DEPTH || lower.startsWith('.') || isSkippableDir(f.name)) continue;
         walk(full, depth + 1, segments.concat(f.name));
       } else if (f.isFile()) {
         addFile(full, f.name, segments, cueStems, hasGdi);
@@ -149,18 +169,46 @@ function scanRomFolder(root) {
     }
   }
 
-  walk(root, 0, [rootName]);
+  if (!isSkippableDir(rootName)) walk(root, 0, [rootName]);
   entries.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return entries;
 }
 
 /* ---------------------------------------------------------- launching */
-/* Arguments to open the game in the emulator the user chose.
- * Only known, reliable flags: Dolphin takes -b -e <file>.
- * RPCS3 gets the game folder / EBOOT.BIN / .iso as a plain argument. */
+/* Arguments to launch the game in the emulator the user chose.
+ * Only known, trusted flags; everything else gets the plain path:
+ * - Dolphin wants -b -e <file> (no GUI).
+ * - RPCS3 takes the game folder / EBOOT.BIN / .iso as a plain argument.
+ * - Eden (Switch): the plain path launches the game (eden.exe and
+ *   eden-cli; -g <path> is the documented alternative form, with no
+ *   advantage here).
+ * - Vita3K: the plain path is its CLI "content-path" (.vpk/.zip/
+ *   folder to install and run). An already-installed game launches by
+ *   title ID with -r <ID> — that is the .psvita case (a text file with
+ *   the title ID, ES-DE convention): it reads the ID from inside the
+ *   file (or from the name, if the file is called PCSB00952.psvita)
+ *   and passes -r. With no readable ID, it falls back to the plain
+ *   path. A Vita .pkg via the CLI would need --pkg + --zrif; M.A.R.K
+ *   does not store the zRIF, so .pkg goes as a plain path and the
+ *   install, if not done yet, is manual in Vita3K. */
+function vitaTitleId(gamePath) {
+  const pattern = /\b[A-Za-z]{4}[0-9]{5}\b/;
+  try {
+    const text = fs.readFileSync(gamePath, 'utf8').slice(0, 4096);
+    const inFile = text.match(pattern);
+    if (inFile) return inFile[0].toUpperCase();
+  } catch (e) { /* unreadable: try the file name */ }
+  const inName = path.basename(gamePath).match(pattern);
+  return inName ? inName[0].toUpperCase() : null;
+}
+
 function launchArgs(emulatorPath, gamePath) {
   const exe = path.basename(emulatorPath || '').toLowerCase();
   if (exe.includes('dolphin')) return ['-b', '-e', gamePath];
+  if (exe.includes('vita3k') && /\.psvita$/i.test(gamePath || '')) {
+    const titleId = vitaTitleId(gamePath);
+    if (titleId) return ['-r', titleId];
+  }
   return [gamePath];
 }
 
@@ -223,6 +271,6 @@ function matchCover(indexNames, gameRawName, gameName) {
 
 module.exports = {
   hintFromSegment, folderHint, candidatesForExt, isSkippableFile,
-  prettyName, rawName, isPs3GameDir, scanRomFolder, launchArgs,
-  normalizeTitle, matchCover, markCatalogById
+  isSkippableDir, prettyName, rawName, isPs3GameDir, scanRomFolder,
+  launchArgs, vitaTitleId, normalizeTitle, matchCover, markCatalogById
 };

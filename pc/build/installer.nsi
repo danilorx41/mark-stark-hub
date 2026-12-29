@@ -9,7 +9,7 @@ Unicode True
 !include "FileFunc.nsh"
 
 !define APP_NAME "M.A.R.K"
-!define APP_VERSION "1.3.0"
+!define APP_VERSION "1.4.0"
 !define APP_PUBLISHER "Danilo"
 !define APP_EXE "M.A.R.K.exe"
 !define APP_DIR "dist/win-unpacked"
@@ -22,12 +22,12 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "M.A.R.K — Stark Hub"
 
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.4.0.0"
 VIAddVersionKey "ProductName" "M.A.R.K"
 VIAddVersionKey "FileDescription" "M.A.R.K — Stark Hub para PC (instalador)"
 VIAddVersionKey "CompanyName" "Danilo"
-VIAddVersionKey "FileVersion" "1.3.0.0"
-VIAddVersionKey "ProductVersion" "1.3.0.0"
+VIAddVersionKey "FileVersion" "1.4.0.0"
+VIAddVersionKey "ProductVersion" "1.4.0.0"
 
 !define MUI_ICON "assets/icon.ico"
 !define MUI_UNICON "assets/icon.ico"

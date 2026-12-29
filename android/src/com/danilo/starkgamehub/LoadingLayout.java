@@ -3,13 +3,13 @@ package com.danilo.starkgamehub;
 /**
  * Pure geometry for the GameHub loading screen (v18).
  *
- * Deliberately Android-free: the same math runs on the
- * device (LoadingView) and off it, in portrait/landscape render
- * tests. The rule is simple and proof against a "missing piece":
+ * Deliberately Android-free: the same math runs on the device
+ * (LoadingView) and off it, in portrait/landscape render tests.
+ * The rule is simple and proof against a "missing piece":
  *
- * - the backdrop covers the whole screen plus an overscan margin,
- *   so no edge pixel shows the launcher/GameHub underneath;
- * - the artwork fits WHOLE, centered in the area above the text
+ * - the backdrop covers the whole screen plus an overscan margin, so
+ *   no edge pixel shows the launcher/GameHub underneath;
+ * - the artwork fits WHOLE (fit), centered in the area above the text
  *   block, with breathing room around it — never cropped;
  * - the bottom block (reactor, text, hint/Close button) is anchored
  *   at the bottom with a safe margin, touching no edge and never
@@ -22,9 +22,9 @@ final class LoadingLayout {
     final float width;
     final float height;
     final boolean landscape;
-    final float unit;          // menor dimensão: base de todos os tamanhos
-    final float overscan;      // margem do fundo além das bordas
-    final float margin;        // respiro lateral mínimo
+    final float unit;          // smaller dimension: base for every size
+    final float overscan;      // backdrop margin past the edges
+    final float margin;        // minimum side breathing room
 
     // Whole artwork, centered in the free area above the text.
     final float artLeft;
@@ -39,15 +39,20 @@ final class LoadingLayout {
     final float reactorR;
     final float titleBaseline;
     final float titleSize;
-    final float subBaseline;   // dica (normal) ou subtítulo (falha)
+    final float subBaseline;   // hint (normal) or subtitle (failure)
     final float subSize;
     final float textMaxWidth;
 
-    // Close button (failure only), centered below the text.
+    // Failure buttons, side by side below the text: Copy
+    // diagnostics (wider, it is what unblocks the fix) and Close.
     final float closeLeft;
     final float closeTop;
     final float closeRight;
     final float closeBottom;
+    final float copyLeft;
+    final float copyTop;
+    final float copyRight;
+    final float copyBottom;
 
     private LoadingLayout(float w, float h, float artRatio, boolean failed) {
         width = w;
@@ -60,7 +65,7 @@ final class LoadingLayout {
         float bottomPad = Math.max(28f, unit * (landscape ? 0.075f : 0.065f));
         float topPad = Math.max(24f, unit * 0.06f);
 
-        // Bottom-block heights, bottom to top.
+        // Bottom-block heights, from bottom to top.
         float closeH = failed ? unit * 0.105f : 0f;
         float closeGap = failed ? unit * 0.035f : 0f;
         float subH = unit * 0.055f;
@@ -68,9 +73,9 @@ final class LoadingLayout {
         float reactorBoxH = unit * 0.115f;
         float blockH = reactorBoxH + titleH + subH + closeGap + closeH;
 
-        // Artwork first (size), then the art+block group is centered
-        // on screen: on a tall portrait screen there is no huge empty
-        // gap at the top and the text does not stick to the bottom edge.
+        // Artwork first (size), then the artwork+block group is
+        // centered on screen: on a tall portrait screen there is no huge
+        // empty gap at the top and the text does not stick to the bottom edge.
         float artAreaTop = topPad;
         float artAreaBottom = h - bottomPad - blockH - unit * 0.03f;
         float artAreaW = w - margin * 2f;
@@ -109,8 +114,17 @@ final class LoadingLayout {
         subBaseline = blockTop + reactorBoxH + titleH + subH * 0.82f;
         textMaxWidth = w - margin * 2f;
 
-        float closeW = Math.min(w - margin * 2f, unit * 0.52f);
-        closeLeft = (w - closeW) / 2f;
+        float rowW = Math.min(w - margin * 2f,
+                landscape ? unit * 1.7f : unit * 0.94f);
+        float btnGap = unit * 0.03f;
+        float copyW = (rowW - btnGap) * 0.60f;
+        float closeW = rowW - btnGap - copyW;
+        float rowLeft = (w - rowW) / 2f;
+        copyLeft = rowLeft;
+        copyRight = copyLeft + copyW;
+        copyBottom = blockBottom;
+        copyTop = copyBottom - closeH;
+        closeLeft = copyRight + btnGap;
         closeRight = closeLeft + closeW;
         closeBottom = blockBottom;
         closeTop = closeBottom - closeH;
@@ -126,5 +140,10 @@ final class LoadingLayout {
     boolean closeContains(float x, float y) {
         return x >= closeLeft && x <= closeRight
                 && y >= closeTop && y <= closeBottom;
+    }
+
+    boolean copyContains(float x, float y) {
+        return x >= copyLeft && x <= copyRight
+                && y >= copyTop && y <= copyBottom;
     }
 }

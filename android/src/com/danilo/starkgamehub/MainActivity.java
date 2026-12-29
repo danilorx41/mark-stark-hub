@@ -135,6 +135,8 @@ public class MainActivity extends Activity {
     private static final String MODE_EXPLUS = Catalog.MODE_EXPLUS;
     private static final String MODE_DOLPHIN = Catalog.MODE_DOLPHIN;
     private static final String MODE_RETROARCH = Catalog.MODE_RETROARCH;
+    private static final String MODE_VITA3K = Catalog.MODE_VITA3K;
+    private static final String MODE_SWITCH = Catalog.MODE_SWITCH;
 
     /** A recognized emulator (known, heuristic or manual). */
     private static class Emu {
@@ -1520,6 +1522,8 @@ public class MainActivity extends Activity {
         if (MODE_EXPLUS.equals(mode)) return "Abre o jogo (.emu)";
         if (MODE_DOLPHIN.equals(mode)) return "Abre o jogo (Dolphin)";
         if (MODE_RETROARCH.equals(mode)) return "Abre no RetroArch (core)";
+        if (MODE_VITA3K.equals(mode)) return "Abre o jogo (Vita3K, title ID)";
+        if (MODE_SWITCH.equals(mode)) return "Abre o jogo (Eden/Switch)";
         if (MODE_OPEN.equals(mode)) return "Só abre o app";
         return "Abre o arquivo do jogo";
     }
@@ -1547,11 +1551,14 @@ public class MainActivity extends Activity {
                                         "GamePath (Azahar/Citra)",
                                         "AutoStartFile (Dolphin)",
                                         "RetroArch (core do sistema)",
+                                        "Vita3K (title ID)",
+                                        "Eden/Switch (arquivo)",
                                         "Só abrir o app"
                                 };
                                 final String[] modes = {
                                         MODE_VIEW, MODE_BOOTPATH, MODE_GAMEPATH,
-                                        MODE_DOLPHIN, MODE_RETROARCH, MODE_OPEN
+                                        MODE_DOLPHIN, MODE_RETROARCH,
+                                        MODE_VITA3K, MODE_SWITCH, MODE_OPEN
                                 };
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("Como o " + app.label + " abre um jogo?")
@@ -2243,6 +2250,16 @@ public class MainActivity extends Activity {
                     + "baixe esse core no RetroArch: Online Updater "
                     + "\u2192 Core Downloader.");
         }
+        if (MODE_VITA3K.equals(emu.mode) && vitaTitleId(it, uri) == null) {
+            toast("Abrindo o Vita3K, senhor Stark: esse jogo ainda "
+                    + "precisa ser instalado dentro dele (botão +). "
+                    + "Depois de instalado, um arquivo .psvita com o "
+                    + "title ID abre direto daqui.");
+        }
+        if (MODE_SWITCH.equals(emu.mode)) {
+            toast("Switch é pesado no S20 FE, senhor Stark: jogo leve "
+                    + "vai, jogo grande pode engasgar ou nem abrir.");
+        }
         if (tryLaunchWithEmulator(it, emu, uri)) {
             markUsed(it);
         } else {
@@ -2255,11 +2272,11 @@ public class MainActivity extends Activity {
     private boolean tryLaunchWithEmulator(Item it, Emu emu, Uri uri) {
         List<Intent> attempts = new ArrayList<Intent>();
         for (String activity : emu.activities) {
-            attempts.add(buildRomIntent(emu, activity, uri));
+            attempts.add(buildRomIntent(it, emu, activity, uri));
         }
         if (!MODE_RETROARCH.equals(emu.mode)
                 && !MODE_DOLPHIN.equals(emu.mode)) {
-            attempts.add(buildRomIntent(emu, null, uri));
+            attempts.add(buildRomIntent(it, emu, null, uri));
         }
         Intent launch = MODE_RETROARCH.equals(emu.mode)
                 || MODE_DOLPHIN.equals(emu.mode)
@@ -2317,7 +2334,42 @@ public class MainActivity extends Activity {
         }
     }
 
-    private Intent buildRomIntent(Emu emu, String activity, Uri uri) {
+
+    /**
+     * Title ID of a Vita game (e.g. PCSE00546): from the .psvita file
+     * (text holding the ID, the frontend convention), the file name or
+     * the folder. Null when not found — then the game still needs to be
+     * installed inside Vita3K.
+     */
+    private String vitaTitleId(Item it, Uri uri) {
+        Pattern idPattern = Pattern.compile("\\b[A-Z]{4}\\d{5}\\b");
+        String decoded = Uri.decode(it.uri == null ? "" : it.uri);
+        if (decoded.toLowerCase(Locale.ROOT).endsWith(".psvita")) {
+            InputStream in = null;
+            try {
+                in = getContentResolver().openInputStream(uri);
+                if (in != null) {
+                    byte[] buffer = new byte[4096];
+                    int read = in.read(buffer);
+                    if (read > 0) {
+                        Matcher m = idPattern.matcher(
+                                new String(buffer, 0, read, "UTF-8"));
+                        if (m.find()) return m.group();
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (in != null) {
+                    try { in.close(); } catch (Exception ignored) {}
+                }
+            }
+        }
+        Matcher fromName = idPattern.matcher(
+                (it.name == null ? "" : it.name) + " " + decoded);
+        return fromName.find() ? fromName.group() : null;
+    }
+
+    private Intent buildRomIntent(Item it, Emu emu, String activity, Uri uri) {
         Intent intent;
         if (MODE_BOOTPATH.equals(emu.mode)) {
             intent = new Intent(Intent.ACTION_MAIN);
@@ -2341,6 +2393,21 @@ public class MainActivity extends Activity {
             intent = new Intent(Intent.ACTION_MAIN);
             intent.setData(uri);
             intent.putExtra("AutoStartFile", uri.toString());
+        } else if (MODE_VITA3K.equals(emu.mode)) {
+            // Vita3K: an installed game launches by title ID, the way
+            // frontends do (AppStartParameters {"-r", titleId}).
+            // With no title ID found, opens Vita3K to install it there.
+            intent = new Intent(Intent.ACTION_MAIN);
+            String titleId = vitaTitleId(it, uri);
+            if (titleId != null) {
+                intent.putExtra("AppStartParameters",
+                        new String[]{"-r", titleId});
+            }
+            intent.setData(uri);
+        } else if (MODE_SWITCH.equals(emu.mode)) {
+            // Yuzu/Eden lineage: VIEW on the game file.
+            intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/octet-stream");
         } else if (MODE_RETROARCH.equals(emu.mode)) {
             // RetroArch: ROM + LIBRETRO (full path of the core in the
             // installed package's default cores folder).

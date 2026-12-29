@@ -22,6 +22,8 @@ import java.util.Set;
  *  explus    ACTION_VIEW + Uri extra (EX Plus Alpha / .emu family)
  *  dolphin   ACTION_MAIN + AutoStartFile extra (Dolphin)
  *  retroarch RetroActivityFuture + ROM/LIBRETRO extras
+ *  vita3k    Emulator activity + AppStartParameters {"-r", titleId}
+ *  switch    ACTION_VIEW with the URI (Yuzu/Eden lineage)
  *  open      just open the app
  *
  * M.A.R.K does not provide ROMs, BIOS, keys or sources: it only
@@ -37,6 +39,8 @@ class Catalog {
     static final String MODE_EXPLUS = "explus";
     static final String MODE_DOLPHIN = "dolphin";
     static final String MODE_RETROARCH = "retroarch";
+    static final String MODE_VITA3K = "vita3k";
+    static final String MODE_SWITCH = "switch";
     static final String MODE_OPEN = "open";
 
     /** System not yet identified (ambiguous extension, no clue). */
@@ -146,6 +150,33 @@ class Catalog {
                 },
                 new Heuristic[]{
                         new Heuristic("ppsspp", MODE_PPSSPP, ACT_PPSSPP),
+                }));
+
+        // PS Vita: Vita3K launches an installed game by title ID
+        // (AppStartParameters {"-r", "PCSE00546"}), the way frontends
+        // do with a .psvita file (text holding the title ID).
+        // .vpk/.pkg are install packages: they join the grid, but only
+        // launch directly when a title ID can be found; otherwise
+        // M.A.R.K opens Vita3K and says to install it there first.
+        list.add(new SysDef("VITA", "PS Vita", "PS Vita (PlayStation Vita)",
+                "Sony - PlayStation Vita", null,
+                "Instale o Vita3K (jogo de Vita precisa estar instalado "
+                        + "dentro dele, com firmware do seu aparelho)",
+                s("vpk", "psvita", "vci"),
+                s("psvita", "playstationvita", "vita"),
+                new EmuDef[]{
+                        new EmuDef("org.vita3k.emulator", "Vita3K",
+                                MODE_VITA3K, 10,
+                                "org.vita3k.emulator.Emulator"),
+                        new EmuDef("com.sbro.emucorev", "EmuCoreV (Vita3K)",
+                                MODE_VITA3K, 11,
+                                "com.sbro.emucorev.core.vita.Emulator"),
+                },
+                new Heuristic[]{
+                        new Heuristic("vita3k", MODE_VITA3K,
+                                "org.vita3k.emulator.Emulator"),
+                        new Heuristic("emucorev", MODE_VITA3K,
+                                "com.sbro.emucorev.core.vita.Emulator"),
                 }));
 
         // PS2: RetroArch's LRPS2 core is x86_64 and does not exist for
@@ -389,7 +420,7 @@ class Catalog {
         list.add(new SysDef("WII", "Wii", "Nintendo Wii",
                 "Nintendo - Wii", null,
                 "Instale o Dolphin",
-                s("ciso"),
+                s("ciso", "wbfs", "wad"),
                 s("wii", "nintendowii"),
                 new EmuDef[]{
                         new EmuDef("org.dolphinemu.dolphinemu", "Dolphin",
@@ -401,6 +432,55 @@ class Catalog {
                 },
                 new Heuristic[]{
                         new Heuristic("dolphin", MODE_DOLPHIN, ACT_DOLPHIN),
+                }));
+
+        // Nintendo Switch: Yuzu lineage (Eden and forks). No RetroArch
+        // core; launches by ACTION_VIEW on the file, the way frontends
+        // call it. Switch is heavy: light games only on an S20 FE, and
+        // keys/firmware are the user's own files — M.A.R.K never
+        // provides or downloads them.
+        list.add(new SysDef("SWITCH", "Switch", "Nintendo Switch",
+                "Nintendo - Nintendo Switch", null,
+                "Instale o Eden (Switch é pesado no celular e precisa "
+                        + "das chaves/firmware do seu próprio Switch)",
+                s("nsp", "xci", "nca", "nro", "xcz", "nsz"),
+                s("switch", "nintendoswitch", "nswitch"),
+                new EmuDef[]{
+                        new EmuDef("dev.eden.eden_emulator", "Eden",
+                                MODE_SWITCH, 10,
+                                "dev.eden.eden_emulator.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new EmuDef("dev.eden.eden_emulator.nightly",
+                                "Eden Nightly", MODE_SWITCH, 11,
+                                "dev.eden.eden_emulator.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new EmuDef("dev.edenex.eden_emulator", "Eden Extended",
+                                MODE_SWITCH, 12,
+                                "dev.eden.eden_emulator.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new EmuDef("dev.legacy.eden_emulator", "Eden Legacy",
+                                MODE_SWITCH, 13,
+                                "dev.eden.eden_emulator.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new EmuDef("org.sudachi.sudachi_emu", "Sudachi",
+                                MODE_SWITCH, 14,
+                                "org.sudachi.sudachi_emu.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new EmuDef("org.yuzu.yuzu_emu", "Yuzu",
+                                MODE_SWITCH, 15,
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                },
+                new Heuristic[]{
+                        new Heuristic("eden", MODE_SWITCH,
+                                "dev.eden.eden_emulator.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new Heuristic("sudachi", MODE_SWITCH,
+                                "org.sudachi.sudachi_emu.ui.main.MainActivity",
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new Heuristic("yuzu", MODE_SWITCH,
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
+                        new Heuristic("citron", MODE_SWITCH,
+                                "org.yuzu.yuzu_emu.ui.main.MainActivity"),
                 }));
 
         list.add(new SysDef("MD", "Mega Drive", "Mega Drive / Genesis",
@@ -515,7 +595,7 @@ class Catalog {
     private static final Set<String> DISC_SYSTEMS = new HashSet<String>();
     static {
         String[] ambiguous = {"iso", "bin", "chd", "zip", "7z", "cue", "m3u",
-                "gz", "img", "mdf", "nrg", "elf", "pbp", "rvz", "wbfs",
+                "gz", "img", "mdf", "nrg", "elf", "pbp", "rvz", "pkg",
                 "ccd"};
         for (String ext : ambiguous) AMBIGUOUS.add(ext);
         String[] disc = {"iso", "chd", "cue", "m3u", "img", "mdf", "nrg",
@@ -621,8 +701,12 @@ class Catalog {
         if ("pbp".equals(ext)) {
             return "PSP".equals(system) || "PS1".equals(system);
         }
-        if ("rvz".equals(ext) || "wbfs".equals(ext)) {
+        if ("rvz".equals(ext)) {
             return "GC".equals(system) || "WII".equals(system);
+        }
+        if ("pkg".equals(ext)) {
+            // A .pkg outside a PS3 folder is a Vita package (install in Vita3K).
+            return "VITA".equals(system);
         }
         return true;
     }

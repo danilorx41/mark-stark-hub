@@ -5,7 +5,7 @@ the **installer** (`M.A.R.K-Setup.exe`) — assisted setup, per user, desktop
 and Start Menu shortcuts, uninstaller, every DLL in place. A single-file
 portable executable (`M.A.R.K.exe`) is also available.
 
-- Version 1.3.0 · Electron 33
+- Version 1.4.0 · Electron 33
 
 See the [main README](../README.md) for features, privacy and limitations.
 
@@ -43,16 +43,16 @@ block; the installer keeps them permanently in the install folder.
   AppData once, without deleting the original. Console mode registers the
   real installed executable for start-with-Windows.
 
-## Universal emulator catalog (v1.2.0)
+## Universal emulator catalog (v1.4.0)
 
-19 systems, driven by one data table in `catalog.js` (shared between the
+21 systems, driven by one data table in `catalog.js` (shared between the
 main process and the interface): PSP, PS2, **PS3**, PS1, Nintendo 3DS,
 Nintendo DS, Nintendo 64, SNES, NES, Game Boy Advance, Game Boy Color,
 Game Boy, GameCube, Wii, Mega Drive/Genesis, Sega 32X, Master System,
 Sega Saturn and Dreamcast. Each entry carries the system's extensions,
 identifying folder names, Libretro cover folder and a suggested emulator
-(PPSSPP, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG, Snes9x, Mesen,
-mGBA, Dolphin, BlastEm, ares, Flycast) — guidance only; you choose the
+(PPSSPP, Vita3K, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG,
+Snes9x, Mesen, mGBA, Dolphin, Eden, BlastEm, ares, Flycast) — guidance only; you choose the
 actual `.exe` once per system.
 
 `detect.js` (pure logic, no Electron, testable outside the app) scans the
@@ -66,13 +66,15 @@ companion tracks and the `.bin` next to a same-named `.cue` never enter
 the grid.
 
 Launching passes the game as a plain argument, with only known, reliable
-flags: Dolphin gets `-b -e <file>`; RPCS3 gets the game folder /
-`EBOOT.BIN` / `.iso`. Covers come from Libretro (`Named_Boxarts`, local
+flags: Dolphin gets `-b -e <file>`; a Vita `.psvita` file becomes
+`Vita3K -r <title ID>`; RPCS3 and Eden get the game path. A `.pkg` is
+decided by folder (`ps3/` → PS3, `psvita/` → PS Vita, loose → your
+choice in the preview); keys/firmware files and folders never enter. Covers come from Libretro (`Named_Boxarts`, local
 index cache, tolerant title matching); Steam games keep their official
 cover art. Filters are built from the systems present in the library.
 Old data keeps working: a hand-written system matching the catalog
-becomes its `systemId`; one that doesn't (e.g. Switch) stays in the grid
-but doesn't join new scans. M.A.R.K provides no ROMs, BIOS or keys.
+(including "Switch" and "PS Vita") becomes its `systemId`. M.A.R.K
+provides no ROMs, BIOS, keys or firmware.
 
 ## Console mode (v1.2.0)
 
