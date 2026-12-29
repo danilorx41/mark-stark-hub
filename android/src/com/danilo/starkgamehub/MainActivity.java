@@ -300,8 +300,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (intent.getBooleanExtra("return_from_game", false)) {
-            // Return ball (v21): land straight on the grid, no
-            // splash and no recents screen.
+            // Automatic return (Mark 25): land straight on the
+            // grid, no splash and no recents screen.
             splashPendingOnResume = false;
             expectExternalReturn = false;
             removeSplashNow();
@@ -1046,13 +1046,6 @@ public class MainActivity extends Activity {
                 + "Modo console (tela inicial): "
                 + (consoleOn ? "ligado" : "desligado"));
         actions.add(23);
-        if (GameHubAutoService.isPortableSessionActive(this)) {
-            // Visible exit from the active portable session
-            // (Mark 24): without it, Home on the grid always
-            // comes back here.
-            labels.add("Sair do modo console portátil");
-            actions.add(24);
-        }
         labels.add("Configurações"); actions.add(12);
         new AlertDialog.Builder(this)
                 .setTitle("M.A.R.K · " + items.size()
@@ -1072,7 +1065,6 @@ public class MainActivity extends Activity {
                             case 21: showGameHubAutoGuide(null); break;
                             case 22: showAllApps(); break;
                             case 23: showConsoleModeDialog(); break;
-                            case 24: exitPortableConsoleMode(); break;
                         }
                     }
                 })
@@ -1160,8 +1152,6 @@ public class MainActivity extends Activity {
         final boolean showNames = prefs.getBoolean("show_names", true);
         final boolean hideEmus = prefs.getBoolean("hide_emulators", false);
         final boolean consoleOn = isDefaultHomeApp();
-        final boolean returnBallOn =
-                GameHubAutoService.isReturnBallEnabled(this);
         final boolean portableOn =
                 GameHubAutoService.isPortableConsoleEnabled(this);
         final List<String> settingLabels = new ArrayList<String>();
@@ -1176,18 +1166,10 @@ public class MainActivity extends Activity {
                 + "Modo console (tela inicial): "
                 + (consoleOn ? "ligado" : "desligado"));
         settingActions.add(2);
-        settingLabels.add((returnBallOn ? "\u2713 " : "")
-                + "Bolinha de retorno no jogo: "
-                + (returnBallOn ? "ligada" : "desligada"));
-        settingActions.add(3);
         settingLabels.add((portableOn ? "\u2713 " : "")
-                + "Modo console portátil ao abrir jogo: "
+                + "Modo console automático ao abrir jogo: "
                 + (portableOn ? "ligado" : "desligado"));
         settingActions.add(4);
-        if (GameHubAutoService.isPortableSessionActive(this)) {
-            settingLabels.add("Sair do modo console portátil");
-            settingActions.add(7);
-        }
         settingLabels.add("Skin do fundo");
         settingActions.add(5);
         settingLabels.add("Diagnóstico da abertura");
@@ -1207,22 +1189,6 @@ public class MainActivity extends Activity {
                             refreshHubGrid();
                         } else if (action == 2) {
                             showConsoleModeDialog();
-                        } else if (action == 3) {
-                            boolean next = !returnBallOn;
-                            GameHubAutoService.setReturnBallEnabled(
-                                    MainActivity.this, next);
-                            toast(next
-                                    ? (GameHubAutoService.isRunning()
-                                            ? "Bolinha de retorno ligada: "
-                                                    + "tocar nela dentro do "
-                                                    + "jogo volta ao M.A.R.K; "
-                                                    + "segurar esconde."
-                                            : "Bolinha de retorno ligada. "
-                                                    + "Ela usa o serviço de "
-                                                    + "acessibilidade do "
-                                                    + "M.A.R.K; ative em "
-                                                    + "Abertura automática.")
-                                    : "Bolinha de retorno desligada.");
                         } else if (action == 4) {
                             boolean next = !portableOn;
                             GameHubAutoService
@@ -1230,52 +1196,32 @@ public class MainActivity extends Activity {
                                             MainActivity.this, next);
                             toast(next
                                     ? (GameHubAutoService.isRunning()
-                                            ? "Modo console portátil "
-                                                    + "ligado: sair do "
-                                                    + "jogo volta para "
-                                                    + "o M.A.R.K e, já "
-                                                    + "na grade, o "
-                                                    + "Início também; "
-                                                    + "segurar a "
-                                                    + "bolinha ou sair "
-                                                    + "pelo menu "
-                                                    + "desliga na "
-                                                    + "sessão."
-                                            : "Modo console portátil "
-                                                    + "ligado. Ele usa o "
-                                                    + "serviço de "
-                                                    + "acessibilidade do "
-                                                    + "M.A.R.K; ative em "
-                                                    + "Abertura "
+                                            ? "Modo console "
+                                                    + "automático "
+                                                    + "ligado: entrou "
+                                                    + "num jogo pelo "
+                                                    + "M.A.R.K, sair "
+                                                    + "volta para a "
+                                                    + "grade; na grade, "
+                                                    + "o Início é o "
+                                                    + "normal."
+                                            : "Modo console "
+                                                    + "automático "
+                                                    + "ligado. Ele usa "
+                                                    + "a acessibilidade "
+                                                    + "do M.A.R.K; ative "
+                                                    + "em Abertura "
                                                     + "automática.")
-                                    : "Modo console portátil desligado.");
+                                    : "Modo console automático "
+                                            + "desligado.");
                         } else if (action == 5) {
                             showSkinDialog();
-                        } else if (action == 7) {
-                            exitPortableConsoleMode();
                         } else {
                             showGameHubDiagnostic();
                         }
                     }
                 })
                 .show();
-    }
-
-    /**
-     * Portable-session escape from the menu (Mark 24): disarm at
-     * once and go to the real home screen. Without this the user
-     * would be trapped coming back to the grid on every Home.
-     */
-    private void exitPortableConsoleMode() {
-        GameHubAutoService.exitPortableConsole(this);
-        toast("Modo console portátil desligado nesta sessão.");
-        try {
-            Intent home = new Intent(Intent.ACTION_MAIN);
-            home.addCategory(Intent.CATEGORY_HOME);
-            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(home);
-        } catch (Exception ignored) {
-        }
     }
 
     // ------------------------------------------------------------ console mode
@@ -1458,7 +1404,7 @@ public class MainActivity extends Activity {
                         }
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try {
-                            GameHubAutoService.armReturnBall(
+                            GameHubAutoService.armPortableConsole(
                                     MainActivity.this, app.pkg, app.label);
                             startActivity(intent);
                         } catch (Exception e) {
@@ -1936,11 +1882,6 @@ public class MainActivity extends Activity {
                             refreshHubGrid();
                         } else if (action == 2) {
                             showRenameDialog(it);
-                        } else if (action == 3) {
-                            pendingCoverItemId = it.id;
-                            pickImage(REQ_COVER);
-                        } else if (action == 11) {
-                            restoreOriginalCover(it);
                         } else if (action == 4) {
                             showSystemDialog(it, false);
                         } else if (action == 5) {
@@ -2037,7 +1978,7 @@ public class MainActivity extends Activity {
                     shortcutPkg = intent.getComponent().getPackageName();
                 }
                 if (shortcutPkg != null && !shortcutPkg.isEmpty()) {
-                    GameHubAutoService.armReturnBall(
+                    GameHubAutoService.armPortableConsole(
                             this, shortcutPkg, it.name);
                 }
                 startActivity(intent);
@@ -2066,7 +2007,7 @@ public class MainActivity extends Activity {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            GameHubAutoService.armReturnBall(this, it.pkg, it.name);
+            GameHubAutoService.armPortableConsole(this, it.pkg, it.name);
             startActivity(intent);
             markUsed(it);
         } catch (Exception e) {
@@ -2074,7 +2015,7 @@ public class MainActivity extends Activity {
             if (fallback != null) {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try {
-                    GameHubAutoService.armReturnBall(this, it.pkg, it.name);
+                    GameHubAutoService.armPortableConsole(this, it.pkg, it.name);
                     startActivity(fallback);
                     markUsed(it);
                     return;
@@ -2377,7 +2318,7 @@ public class MainActivity extends Activity {
                     + "vai, jogo grande pode engasgar ou nem abrir.");
         }
         if (tryLaunchWithEmulator(it, emu, uri)) {
-            GameHubAutoService.armReturnBall(this, emu.pkg, it.name);
+            GameHubAutoService.armPortableConsole(this, emu.pkg, it.name);
             markUsed(it);
         } else {
             toast("Não consegui abrir \"" + it.name + "\" no " + emu.label
@@ -4634,7 +4575,7 @@ public class MainActivity extends Activity {
             intent.putExtra("autoStartGame", true);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
-                GameHubAutoService.armReturnBall(
+                GameHubAutoService.armPortableConsole(
                         this, PKG_GAMEHUB_LITE, it.name);
                 startActivity(intent);
                 markUsed(it);
@@ -4649,7 +4590,7 @@ public class MainActivity extends Activity {
                         "app.gamenative.MainActivity"));
                 intent.putExtra("app_id", Integer.parseInt(it.steamAppId));
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                GameHubAutoService.armReturnBall(
+                GameHubAutoService.armPortableConsole(
                         this, PKG_GAMENATIVE, it.name);
                 startActivity(intent);
                 markUsed(it);
@@ -4675,7 +4616,7 @@ public class MainActivity extends Activity {
             if (GameHubAutoService.isRunning()) {
                 it.homeShortcut = !consoleOn;
                 expectExternalReturn = true;
-                GameHubAutoService.armReturnBall(this,
+                GameHubAutoService.armPortableConsole(this,
                         gameHubOfficialPackage(), it.name);
                 GameHubAutoService.arm(this, it.name, it.steamAppId,
                         gameHubOfficialPackage(), false, !consoleOn);
@@ -4693,7 +4634,7 @@ public class MainActivity extends Activity {
                 // running: honest guidance instead of pretending it will open.
                 showGameHubAutoGuide(it);
             } else if (tryOfficialGameHub(it)) {
-                GameHubAutoService.armReturnBall(this,
+                GameHubAutoService.armPortableConsole(this,
                         gameHubOfficialPackage(), it.name);
                 markUsed(it);
             } else {
@@ -4702,7 +4643,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (openPcLauncherApp(launcher)) {
-            GameHubAutoService.armReturnBall(
+            GameHubAutoService.armPortableConsole(
                     this, pcLauncherPkg(launcher), it.name);
             markUsed(it);
         } else {

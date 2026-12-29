@@ -13,10 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, Mark 24) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 25) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
-Updates are named **Mark + number** (Mark 24, Mark 25, …).
+Updates are named **Mark + number** (Mark 25, Mark 26, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -160,76 +160,59 @@ window open retries with breathing room instead of spamming, and a
 short absolute cap (35 s) guarantees the screen never stays stuck
 over the game. Long-press/Back still cancels.
 
-### Return ball (Android, v21)
+### Automatic console mode (Android, Mark 25; session since v22, hardened in v23)
 
-Opening an Android game (Minecraft, CarX Drift, …), an emulator ROM
-or a GameHub game from M.A.R.K leaves a small, discreet **return
-ball** over the game. **Tap it** to go straight back to the M.A.R.K
-grid — no recents screen, and the game is not killed, it stays in
-the background like pressing Home. **Long-press** hides it until the
-next opening from the Hub; **drag** moves it to another corner. It
-only appears over the session M.A.R.K itself opened (never on the
-home screen, system UI or other apps; since Mark 24 it also stays
-visible on the grid while a portable console session is active, as
-the escape), it also works inside
-the game in console mode, and it can be turned off in round button →
-*"Configurações"* (Settings) → *"Bolinha de retorno no jogo"*
-("Return ball in game"), on by default. It uses the same
-accessibility service as the automatic GameHub opening — no new
-permission. Since v22, long-pressing it also disarms the portable
-console session below — that is the escape hatch to the real home
-screen.
-
-### Portable console mode (Android, v22; hardened in v23; continuous session in Mark 24)
-
-The user's next design: opening an Android game/app from M.A.R.K
-(and likewise an emulator ROM or a GameHub game) **arms a portable
-console session**. Leaving the game to the Android home screen —
-Home button, or Back out of the game — brings the **M.A.R.K grid
-forward at once**, with no recents screen and without killing the
-game. Since **Mark 24** the session is **continuous**: reaching
-the grid does **not** disarm it, so pressing Home already on the
-grid brings the grid back again, repeatedly, until the explicit
-escape — that was his report after v23, where Home on the grid
-fell into the Android menu because the session had disarmed on
-arrival. Honest limit: Android does not let any app silently
-swap the default launcher or undo that swap, so this never becomes
-the default launcher — the existing accessibility service simply
+The user's design, made fully automatic in **Mark 25**: opening an
+Android game/app from M.A.R.K (Minecraft, CarX Drift, …, and likewise
+an emulator ROM or a GameHub game) **arms a console session by
+itself** — nothing appears over the game and there is nothing to tap.
+(History: v21 added a small white return ball over the game and
+v22–Mark 24 a "portable console" session escaped by long-pressing
+that ball; he did not like the ball, so Mark 25 removed it and made
+the whole thing automatic.) While the session is active, leaving
+the game to the Android home screen — Home button, or Back out of
+the game — brings the **M.A.R.K grid forward at once**, with no
+recents screen and without killing the game, which stays in the
+background. **Reaching the grid ends the session and restores
+normal mode**: already on the grid, Home goes to the Android home
+screen as usual, and opening a game from M.A.R.K again arms a new
+session. Honest limit: Android does not let any app silently swap
+the default launcher or undo that swap, so this never becomes the
+default launcher — the existing accessibility service simply
 notices the arrival at the launcher during the armed session and
 brings M.A.R.K forward. Guardrails so it never traps you: it only
 intercepts after the game has actually been in the foreground,
-deliberately switching to another app or opening recents does not
-pull you back (and leaving recents to the home screen still
-intercepts), a forgotten session expires after 6 hours, and
-**long-pressing the return ball** (visible on the grid during the
-session too) **disarms the session** and goes to the real home
-screen, as does *"Sair do modo console portátil"* ("Leave portable
-console mode") in the round-button menu/Settings while a session
-is active, or turning the switch off. Giving up on one launcher
-arrival (every return route blocked) no longer disarms either: a
-short cooldown starts and the session stays active for the next
-Home. On by default; turn it off in round button
-→ *"Configurações"* (Settings) → *"Modo console portátil ao abrir
-jogo"* ("Portable console mode when opening a game"). It needs the
-same accessibility service, and opening a game with that service
-off warns in one line instead of failing silently.
+deliberately switching to another app or opening recents neither
+pulls you back nor disarms the session before the return to the
+grid (leaving recents to the home screen still intercepts), and a
+forgotten session expires after 6 hours. On by default; the real
+toggle is in round button → *"Configurações"* (Settings) → *"Modo
+console automático ao abrir jogo"* ("Automatic console mode when
+opening a game") — turning it off disarms any active session at
+once. It needs the same accessibility service as the automatic
+GameHub opening, no new permission, and opening a game with that
+service off warns in one line instead of failing silently.
 
 **Hardened in v23** after the v22 session did not return on the
-user's phone: the real foreground package no longer has to equal
-the package requested when arming (splash/fork/emulator packages
-count as "entered the game", and the return ball follows the real
-package too); the return itself tries up to six spaced routes —
-visible accessibility overlay + direct launch, `PendingIntent`
-with the background-launch opt-in, task reorder, tapping the
-M.A.R.K card in recents, then repeats — because a background
-`startActivity` can be silently blocked; the armed session and
-"game seen" state survive a service restart; the foreground poll
-also sees M.A.R.K itself and SystemUI; a stale GameHub automation
-no longer blocks interception; and if the real launcher is in
-front, it is intercepted even when the resolver claims M.A.R.K is
-the default home. The copyable diagnostic logs arming, the real
-foreground package, arrival at the launcher, every return route
-tried and its result, and the disarm reason.
+user's phone, and kept in Mark 25: the real foreground package no
+longer has to equal the package requested when arming
+(splash/fork/emulator packages count as "entered the game"); the
+return itself tries up to six spaced routes — a **temporary
+invisible overlay** (1dp, transparent, non-touchable; nothing shows
+on screen) plus direct launch, `PendingIntent` with the
+background-launch opt-in, task reorder, tapping the M.A.R.K card in
+recents, then repeats — because a background `startActivity` can be
+silently blocked; the armed session and "game seen" state survive a
+service restart; the foreground poll also sees M.A.R.K itself and
+SystemUI; a stale GameHub automation no longer blocks interception;
+and if the real launcher is in front, it is intercepted even when
+the resolver claims M.A.R.K is the default home. If every route
+fails on one arrival, a **short cooldown (5 s)** starts and, if the
+launcher is still in front after it, **the session ends** — no
+ghost interception left behind; open the game from M.A.R.K again to
+rearm. The copyable diagnostic logs arming, the real foreground
+package, arrival at the launcher, every return route tried and its
+result, and the session end reason.
 
 ## Universal emulator catalog
 
@@ -287,7 +270,7 @@ The same 20, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.is
 ### Android
 
 - **Native Java, no external libraries.** Permissions: `QUERY_ALL_PACKAGES` (to list the device's apps — the list is only read on the device), `INTERNET` and `ACCESS_NETWORK_STATE` (only to download cover art and search for games on Steam, when you ask). ROM folders come in through the system picker, with no broad storage permission. By default it's a regular app; it only becomes the home screen (launcher) if you turn on console mode (below) and confirm on the system screen.
-- **GameHub automatic launching** uses its own **accessibility service** (*"Abertura automática do M.A.R.K"* — "M.A.R.K automatic launching"), which you enable once in Android settings. It **only acts during the launch you requested** and **only on the home screen and in GameHub**: it goes to the home screen, taps the game's shortcut, waits for the Play button to appear in GameHub and taps it. It never taps purchases, logins, ads or settings, doesn't read other apps and doesn't send anything off the phone. If something fails, a **local diagnostic** (round button → *"Configurações"* (Settings) → *"Diagnóstico da abertura"* (Launch diagnostic)) shows where the launch stopped, with the timing of each step, so you can copy it and send it to whoever is helping you.
+- **GameHub automatic launching** uses its own **accessibility service** (*"Abertura automática do M.A.R.K"* — "M.A.R.K automatic launching"), which you enable once in Android settings. It **only acts during the launch you requested** — going to the home screen, tapping the game's shortcut, waiting for the Play button to appear in GameHub and tapping it — and, while an automatic console session is armed (above), it watches which app is in the foreground so leaving the game to the home screen can bring the grid back. It never taps purchases, logins, ads or settings, doesn't read other apps' content and doesn't send anything off the phone. If something fails, a **local diagnostic** (round button → *"Configurações"* (Settings) → *"Diagnóstico da abertura"* (Launch diagnostic)) shows where the launch stopped, with the timing of each step, so you can copy it and send it to whoever is helping you.
 - **Local data:** library, favorites, downloaded cover art, taught shortcuts and skins stay in the app's storage. Nothing leaves the device except the cover art/Steam searches you trigger.
 
 ### PC
@@ -347,7 +330,7 @@ bash build/build-windows.sh                 # builds installer + portable .exe i
 - No ads, no account, no telemetry, no tracking.
 - Library, favorites, cover art, taught shortcuts and diagnostics stay **only on your device/PC**.
 - The internet is only used when you ask: downloading cover art and searching for games on Steam.
-- The Android accessibility service only acts during the game launch you requested, only on the home screen and in GameHub, and can be turned off at any time in Android settings.
+- The Android accessibility service only acts during the game launch you requested (home screen and GameHub) and, during an armed automatic console session, watches the foreground app to bring the grid back when you leave the game; it can be turned off at any time in Android settings.
 
 ## Repository structure
 

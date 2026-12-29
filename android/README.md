@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 24 (versionCode 24)
+- Package: `com.danilo.starkgamehub` · Mark 25 (versionCode 25)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -97,44 +97,33 @@ firmware.
   stuck after GameHub entered, background content events dropping
   the screen early, and covering an already-open GameHub when
   connecting late; a 35 s absolute cap means it never stays stuck.
-- **Return ball (v21):** a small discreet ball over the Android
-  game/emulator/GameHub session opened from M.A.R.K. Tap returns
-  straight to the grid without killing the game; long-press hides
-  it until the next opening; drag moves it to another corner. It
-  never shows on the home screen, system UI or other apps
-  (since Mark 24 it stays visible on the grid during an active
-  portable session, as the escape),
-  works in console mode too, and can be turned off in Settings
-  (*"Bolinha de retorno no jogo"*, on by default). Same
-  accessibility service, no new permission. Since v22, long-pressing
-  it also disarms the portable console session (the escape hatch).
-- **Portable console mode (v22; hardened in v23; continuous
-  session in Mark 24):** opening an Android game/app (or an
-  emulator ROM / GameHub game) from M.A.R.K arms a session;
-  leaving the game to the Android home screen brings the M.A.R.K
-  grid forward (no recents, game kept in the background), and the
-  session stays active on the grid: pressing Home there brings
-  the grid back again, repeatedly, until the explicit escape
-  (long-press the ball on the grid, *"Sair do modo console
-  portátil"* in the menu/Settings, or turning the switch off).
-  Giving up on one launcher arrival starts a cooldown instead of
-  disarming.
-  Android does not allow silently swapping the default launcher, so
-  this never becomes the default launcher — the accessibility
-  service only intercepts the arrival at the launcher during the
-  armed session. Switching to another app or opening recents does
-  not pull back (leaving recents to the home screen still
-  intercepts), a forgotten session expires after 6 hours, and
-  long-pressing the return ball disarms it. On by default; Settings
-  → *"Modo console portátil ao abrir jogo"* ("Portable console mode
-  when opening a game"). v23: the real foreground package does not
-  need to equal the armed package (splash/fork/emulator), the
-  return tries up to six spaced routes (visible overlay + direct,
+- **Automatic console mode (Mark 25; session since v22, hardened
+  in v23):** opening an Android game/app (or an emulator ROM /
+  GameHub game) from M.A.R.K arms a console session by itself —
+  no return ball and nothing over the game (the v21–Mark 24 white
+  ball was removed in Mark 25 at the user's request). Leaving the
+  game to the Android home screen brings the M.A.R.K grid forward
+  (no recents, game kept in the background); **reaching the grid
+  ends the session and restores normal mode**, so Home already on
+  the grid goes to the Android home screen as usual. Android does
+  not allow silently swapping the default launcher, so this never
+  becomes the default launcher — the accessibility service only
+  intercepts the arrival at the launcher during the armed session.
+  Switching to another app or opening recents neither pulls back
+  nor disarms before the return to the grid (leaving recents to
+  the home screen still intercepts), and a forgotten session
+  expires after 6 hours. On by default; the real toggle is
+  Settings → *"Modo console automático ao abrir jogo"* ("Automatic
+  console mode when opening a game"). v23 hardening, kept: the
+  real foreground package does not need to equal the armed package
+  (splash/fork/emulator), the return tries up to six spaced routes
+  (temporary **invisible** 1dp overlay + direct launch,
   `PendingIntent` background-launch opt-in, task reorder, recents
-  card, repeats) against silent background-launch blocking, the
-  session survives a service restart, and the copyable diagnostic
-  logs every route tried.
-
+  card, repeats) against silent background-launch blocking, and
+  the session survives a service restart. If every route fails, a
+  short cooldown (5 s) starts and, if the launcher stays in front,
+  the session ends instead of leaving a ghost interception; the
+  copyable diagnostic logs every route tried.
 ## Building
 
 JDK 17 + Android SDK (`build-tools 34.0.0`, `platform android-34`) and **your
@@ -152,10 +141,9 @@ export MARK_KS_PASS='your-password'
 
 - `src/com/danilo/starkgamehub/MainActivity.java` — grid, library, menus, launching
 - `src/com/danilo/starkgamehub/Catalog.java` — universal system/emulator catalog and detection
-- `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode)
+- `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode) + automatic console session
 - `src/com/danilo/starkgamehub/LoadingView.java` + `LoadingLayout.java` + `GameEntryDetector.java` — calm loading screen over the automatic GameHub opening
-- `src/com/danilo/starkgamehub/ReturnBallPolicy.java` — pure rule for when the return ball may show
-- `src/com/danilo/starkgamehub/PortableConsolePolicy.java` — pure rule for the portable console session (arm, intercept the launcher, continuous session on the grid, escape/cooldown)
+- `src/com/danilo/starkgamehub/PortableConsolePolicy.java` — pure rule for the automatic console session (arm on launch, intercept the launcher, session ends on the grid, short cooldown)
 - `src/com/danilo/starkgamehub/SplashView.java` — animated diagonal-doors splash screen
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item

@@ -1,43 +1,23 @@
 package com.danilo.starkgamehub;
 
 /**
- * Pure rule for the "portable console mode" (v22; hardened in v23;
- * continuous session in Mark 24), the user's own design: opening a
- * game/app from M.A.R.K arms the session; leaving the game to the
- * Android home screen (launcher) brings M.A.R.K back, without
- * going through recents.
+ * Pure rule for the automatic console mode (Mark 25), the user's
+ * own design: no white return ball and no tap from him — entering
+ * a game opened from M.A.R.K switches to console mode; leaving
+ * the game and returning to the grid restores normal mode (Home
+ * on the grid goes to the Android home screen). One session per
+ * game launch.
  *
- * Mark 24 (user report with a recents screenshot): even after
- * leaving the game and returning to the grid, pressing Home fell
- * into the Android menu — exactly what he does not want. The cause
- * was the previous design: the session disarmed on reaching the
- * grid. Now the session does NOT disarm on the grid: already on
- * the grid, pressing Home (landing on the launcher) intercepts
- * and brings the grid back, repeatedly, while the session is
- * active. Repeated Home->grid returns are the requested behavior,
- * not a loop to punish. The exit is explicit: long-press the ball
- * (visible on the grid during the session too), the menu option,
- * or turning the switch off in settings.
+ * The real foreground package does not need to equal the package
+ * requested when arming (splash/fork/emulator). The return uses
+ * spaced routes against silent background-launch blocking. If
+ * they all fail, a short cooldown and, if the launcher is still
+ * in front, the session ends — no ghost interception. Recents/
+ * another app do not disarm before returning to the grid.
  *
- * v23 (kept): the real foreground package does not need to equal
- * the package requested when arming (a splash, fork, process or
- * activity from another package is common in Android apps and
- * emulators). After arming, any foreground that is not M.A.R.K,
- * the launcher, recents or SystemUI counts as "entered the game".
- * The return tries several spaced routes before giving up on that
- * arrival, because startActivity from a background service can be
- * silently blocked (background activity launch). Giving up on one
- * arrival does NOT disarm the session: it stays active for the
- * next attempt/Home, after a cooldown. The real foreground wins:
- * even if the resolver says M.A.R.K is the default home, a
- * launcher that actually appears in front during the session is
- * intercepted.
- *
- * Honest Android limit: no app silently swaps the default launcher
- * or undoes that by itself. This does NOT become the default
- * launcher — it is the existing accessibility service noticing the
- * arrival at the launcher during the session and bringing M.A.R.K
- * forward. Outside the armed session, nothing is intercepted.
+ * Honest limit: this does not swap the default launcher; it is
+ * the accessibility service noticing the arrival at the launcher
+ * during the session and bringing M.A.R.K forward.
  */
 final class PortableConsolePolicy {
 
@@ -53,13 +33,10 @@ final class PortableConsolePolicy {
     /** Total cap for the return sequence, from the 1st attempt. */
     static final long RETURN_WINDOW_MS = 10000L;
     /**
-     * Cooldown after giving up on an arrival (every route failed
-     * and the launcher is still in front): the session stays
-     * active, but the next sequence only starts after this — or
-     * sooner if the foreground changes and comes back to the
-     * launcher (a new Home). Avoids hammering routes on one screen.
+     * Short cooldown after giving up on an arrival: if the
+     * launcher is still in front after it, the session ends.
      */
-    static final long RETURN_COOLDOWN_MS = 15000L;
+    static final long RETURN_COOLDOWN_MS = 5000L;
 
     // Return routes, in order. The service logs each one in the
     // diagnostic with the observed result.
@@ -113,13 +90,7 @@ final class PortableConsolePolicy {
         }
     }
 
-    /**
-     * Give up on THIS arrival: every route tried, launcher still in
-     * front and the total window elapsed. In Mark 24 this does not
-     * disarm the session — it only ends the sequence and starts
-     * the cooldown; the session stays active for the next
-     * Home/attempt.
-     */
+    /** Give up on this arrival: routes tried and window elapsed. */
     static boolean shouldGiveUpArrival(boolean foregroundIsLauncher,
                                        boolean foregroundIsRecents,
                                        int returnAttempts,
@@ -130,30 +101,21 @@ final class PortableConsolePolicy {
                 && now - firstAttemptAt >= RETURN_WINDOW_MS;
     }
 
-    /**
-     * Is the session established enough to intercept the launcher?
-     * Yes if the game was already seen in the foreground OR if it
-     * already returned to the grid once in this session (Mark 24:
-     * on the grid, Home also comes back to the grid). With neither,
-     * a launcher arrival may just be the launch transition (e.g.
-     * the GameHub shortcut route) and does not intercept.
-     */
-    static boolean isSessionEstablished(boolean sawGameForeground,
-                                        boolean returnedToGrid) {
-        return sawGameForeground || returnedToGrid;
+    /** Established only after the game is seen in the foreground. */
+    static boolean isSessionEstablished(boolean sawGameForeground) {
+        return sawGameForeground;
     }
 
     /**
-     * Should this foreground arrival be intercepted to bring
-     * M.A.R.K forward? Only arriving at the launcher counts —
-     * deliberately switching to another app, opening recents or the
-     * system panel never pulls back at once (but does not disarm
-     * either: leaving recents to the home screen still intercepts,
-     * and on the grid Home intercepts the same way, repeatedly).
+     * Should this launcher arrival be intercepted to bring
+     * M.A.R.K forward? Only during the game session: already on
+     * the grid, with no session, Home is the normal Android one
+     * and nothing intercepts. Recents/another app neither pull
+     * back nor disarm before the return.
      * ownIsDefaultHome does NOT block: if the real launcher is in
      * front, it wins, not the resolver.
-     * cooldownUntil: cooldown after giving up on an arrival; during
-     * it, no new try on the same launcher stay.
+     * cooldownUntil: cooldown after giving up on an arrival;
+     * during it, no new try on the same launcher stay.
      */
     static boolean shouldReturnToHub(
             boolean enabled, boolean armed, boolean sessionEstablished,
@@ -184,22 +146,16 @@ final class PortableConsolePolicy {
     }
 
     /**
-     * Reaching the grid NEVER disarms the session (Mark 24): it is
-     * exactly on the grid that Home must keep coming back to
-     * M.A.R.K. Only the explicit escape (long-press the ball, menu
-     * option, turning the switch off) or expiry ends the session.
+     * Reaching the grid after the game ends the session and
+     * restores normal mode. The initial grid, before the game is
+     * seen, does not end it (it is the launch starting point).
      */
     static boolean shouldDisarmOnOwnForeground(
             boolean armed, boolean sawGameForeground,
-            String foregroundPackage, String ownPackage) {
-        return false;
-    }
-
-    /** Is this arrival the M.A.R.K grid during the active session? */
-    static boolean isGridArrival(boolean armed,
-                                 String foregroundPackage,
-                                 String ownPackage) {
+            int returnAttempts, String foregroundPackage,
+            String ownPackage) {
         return armed && foregroundPackage != null
-                && foregroundPackage.equals(ownPackage);
+                && foregroundPackage.equals(ownPackage)
+                && (sawGameForeground || returnAttempts > 0);
     }
 }
