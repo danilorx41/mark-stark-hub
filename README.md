@@ -13,7 +13,7 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, v20) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, v23) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
@@ -176,7 +176,7 @@ permission. Since v22, long-pressing it also disarms the portable
 console session below — that is the escape hatch to the real home
 screen.
 
-### Portable console mode (Android, v22)
+### Portable console mode (Android, v22; hardened in v23)
 
 The user's next design: opening an Android game/app from M.A.R.K
 (and likewise an emulator ROM or a GameHub game) **arms a portable
@@ -191,15 +191,31 @@ notices the arrival at the launcher during the armed session and
 brings M.A.R.K forward. Guardrails so it never traps you: it only
 intercepts after the game has actually been in the foreground,
 deliberately switching to another app or opening recents does not
-pull you back, permanent console mode intercepts nothing (Home
-already is the grid), attempts are capped with no loop, a forgotten
-session expires after 6 hours, and **long-pressing the return ball
-disarms the session** so Home goes to the real home screen. On by
-default; turn it off in round button → *"Configurações"* (Settings)
-→ *"Modo console portátil ao abrir jogo"* ("Portable console mode
-when opening a game"). It needs the same accessibility service; the
-copyable diagnostic logs arming, the game reaching the foreground,
-arrival at the launcher, the return and the disarm.
+pull you back (and leaving recents to the home screen still
+intercepts), a forgotten session expires after 6 hours, and
+**long-pressing the return ball disarms the session** so Home goes
+to the real home screen. On by default; turn it off in round button
+→ *"Configurações"* (Settings) → *"Modo console portátil ao abrir
+jogo"* ("Portable console mode when opening a game"). It needs the
+same accessibility service, and opening a game with that service
+off warns in one line instead of failing silently.
+
+**Hardened in v23** after the v22 session did not return on the
+user's phone: the real foreground package no longer has to equal
+the package requested when arming (splash/fork/emulator packages
+count as "entered the game", and the return ball follows the real
+package too); the return itself tries up to six spaced routes —
+visible accessibility overlay + direct launch, `PendingIntent`
+with the background-launch opt-in, task reorder, tapping the
+M.A.R.K card in recents, then repeats — because a background
+`startActivity` can be silently blocked; the armed session and
+"game seen" state survive a service restart; the foreground poll
+also sees M.A.R.K itself and SystemUI; a stale GameHub automation
+no longer blocks interception; and if the real launcher is in
+front, it is intercepted even when the resolver claims M.A.R.K is
+the default home. The copyable diagnostic logs arming, the real
+foreground package, arrival at the launcher, every return route
+tried and its result, and the disarm reason.
 
 ## Universal emulator catalog
 

@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · version 22.0 (versionCode 22)
+- Package: `com.danilo.starkgamehub` · version 23.0 (versionCode 23)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -106,20 +106,26 @@ firmware.
   (*"Bolinha de retorno no jogo"*, on by default). Same
   accessibility service, no new permission. Since v22, long-pressing
   it also disarms the portable console session (the escape hatch).
-- **Portable console mode (v22):** opening an Android game/app (or
-  an emulator ROM / GameHub game) from M.A.R.K arms a session;
-  leaving the game to the Android home screen brings the M.A.R.K
-  grid forward at once (no recents, game kept in the background),
-  and reaching the grid disarms the session by itself. Android does
-  not allow silently swapping the default launcher, so this never
-  becomes the default launcher — the accessibility service only
-  intercepts the arrival at the launcher during the armed session.
-  Switching to another app or opening recents does not pull back,
-  permanent console mode intercepts nothing, attempts are capped
-  (no loop), a forgotten session expires after 6 hours, and
+- **Portable console mode (v22; hardened in v23):** opening an
+  Android game/app (or an emulator ROM / GameHub game) from M.A.R.K
+  arms a session; leaving the game to the Android home screen
+  brings the M.A.R.K grid forward (no recents, game kept in the
+  background), and reaching the grid disarms the session by itself.
+  Android does not allow silently swapping the default launcher, so
+  this never becomes the default launcher — the accessibility
+  service only intercepts the arrival at the launcher during the
+  armed session. Switching to another app or opening recents does
+  not pull back (leaving recents to the home screen still
+  intercepts), a forgotten session expires after 6 hours, and
   long-pressing the return ball disarms it. On by default; Settings
   → *"Modo console portátil ao abrir jogo"* ("Portable console mode
-  when opening a game"). The copyable diagnostic logs the session.
+  when opening a game"). v23: the real foreground package does not
+  need to equal the armed package (splash/fork/emulator), the
+  return tries up to six spaced routes (visible overlay + direct,
+  `PendingIntent` background-launch opt-in, task reorder, recents
+  card, repeats) against silent background-launch blocking, the
+  session survives a service restart, and the copyable diagnostic
+  logs every route tried.
 
 ## Building
 

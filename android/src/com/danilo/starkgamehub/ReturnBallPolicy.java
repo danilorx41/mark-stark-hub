@@ -11,7 +11,7 @@ final class ReturnBallPolicy {
     }
 
     static boolean shouldShow(boolean enabled, boolean hiddenForSession,
-                              String sessionPackage,
+                              String sessionPackage, String actualPackage,
                               String foregroundPackage,
                               String ownPackage, boolean foregroundIsLauncher,
                               boolean loadingShown,
@@ -31,7 +31,11 @@ final class ReturnBallPolicy {
                 || foregroundIsLauncher) {
             return false;
         }
-        return foregroundPackage.equals(sessionPackage);
+        // v23: the real foreground package counts, which may
+        // differ from the requested one (splash/fork/emulator).
+        return foregroundPackage.equals(sessionPackage)
+                || (actualPackage != null && !actualPackage.isEmpty()
+                        && foregroundPackage.equals(actualPackage));
     }
 
     /** Saved normalized position, always inside the screen. */
