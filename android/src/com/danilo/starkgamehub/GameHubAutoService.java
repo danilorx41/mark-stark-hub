@@ -15,6 +15,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -47,44 +48,53 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 /**
- * GameHub automatic opening.
+ * Abertura automática do GameHub.
  *
- * It only acts when the user taps a GameHub game in M.A.R.K (or asks to
- * teach) and only on the home screen (launcher) and in GameHub.
- * Main route: go to the home screen and tap the shortcut GameHub itself
- * created for the game ("Add to Desktop"). In v11 the chain does not
- * stop there: the shortcut usually opens GameHub on the game screen, so
- * the service stays armed, looks for the Play button and taps it so the
- * game starts. If the shortcut is not found, the fallback is to open
- * GameHub, replay the learned path or look for the game by name and tap
- * Play. In teach mode, it records the user's taps on the home-screen
- * shortcut or inside GameHub. v17: if M.A.R.K itself is the home
- * screen (console mode), the shortcut route is skipped at once —
- * going to the home screen would land on M.A.R.K's grid — and the
- * opening goes straight from inside GameHub, with no loop and without
- * tapping its own grid.
- * During the whole automatic opening, a calm loading screen
- * (LoadingView, a full-screen TYPE_ACCESSIBILITY_OVERLAY window, no
- * new permission) covers the scramble: the automation reads the nodes
- * underneath it (getWindows ignores the overlay window) and clicks via
- * ACTION_CLICK; for fallback gestures the window becomes non-touchable
- * only for the instant of the gesture, without leaving the screen. It
- * fades out when the game takes over the screen; failure/slowness
- * shows a message and a "Fechar" (Close) button; a long-press or Back
- * cancels.
- * v18 (real test: screen badly fitted, a piece missing, and "doesn't
- * know if it entered"): the window is the REAL screen size (not
- * MATCH_PARENT, which can stop before the bars/cutout) and follows
- * rotation; and success is no longer assumed when Play is tapped —
- * a verification (GameEntryDetector) confirms entry by combining
- * package, Play button/GameHub UI still visible, full-screen surface
- * and the opened-game signature saved with the teach data. If it is
- * still in GameHub it taps Play again; if it cannot confirm, it
- * explains what was missing instead of faking it.
- * It does not read other apps and does not send
- * anything off the phone; paths and diagnostics stay on the device.
+ * Só age quando o usuário toca num jogo do GameHub no M.A.R.K (ou pede
+ * para ensinar) e só na tela inicial (launcher) e no GameHub.
+ * Rota principal: ir à tela inicial e tocar no atalho que o próprio
+ * GameHub criou para o jogo ("Add to Desktop"). Na v11 a cadeia não
+ * para aí: o atalho costuma abrir o GameHub na tela do jogo, então o
+ * serviço continua armado, procura o botão Jogar e toca nele para o
+ * jogo iniciar. Se o atalho não for achado, a reserva é abrir o
+ * GameHub, repetir o caminho aprendido ou procurar o jogo pelo nome e
+ * tocar em Jogar. No modo ensinar, grava os toques do usuário no atalho
+ * da tela inicial ou dentro do GameHub. v17: se o próprio M.A.R.K for
+ * a tela inicial (modo console), a rota do atalho é pulada na hora —
+ * ir para a tela inicial cairia na grade do M.A.R.K — e a abertura vai
+ * direto por dentro do GameHub, sem loop e sem tocar na própria grade.
+ * Durante toda a abertura automática, uma tela de carregamento calma
+ * (LoadingView, janela TYPE_ACCESSIBILITY_OVERLAY em tela cheia, sem
+ * permissão nova) cobre o corre: a automação lê os nós por baixo dela
+ * (getWindows ignora a janela do overlay) e clica por
+ * ACTION_CLICK; nos gestos de reserva a janela fica não tocável só no
+ * instante do gesto, sem sair da tela. Some com fade quando o jogo
+ * assume a tela; falha/demora mostra mensagem e botão Fechar; toque
+ * longo ou Voltar cancela.
+ * v18 (teste real: tela mal encaixada, pedaço faltando, e "não sabe
+ * se entrou"): a janela tem o tamanho REAL da tela (não MATCH_PARENT,
+ * que pode parar antes das barras/recorte) e acompanha a rotação; e
+ * o sucesso não é mais presumido ao tocar em Jogar — uma verificação
+ * (GameEntryDetector) confirma a entrada combinando pacote, botão
+ * Jogar/interface do GameHub ainda visíveis, superfície em tela
+ * cheia e a assinatura da tela do jogo aberto salva no ensino. Se
+ * continuar no GameHub, tenta Jogar de novo; se não confirmar,
+ * explica o que faltou em vez de fingir.
+ * v19 (ele confirmou o encaixe, mas a tela ainda não sabia quando
+ * terminar): os nós sob o overlay opaco podem vir invisíveis/vazios
+ * e a árvore do GameHub pode seguir atrás do jogo, então a decisão
+ * não depende só de nós — combina eventos de janela, bounds/título
+ * da janela, quadro capturado só em memória (comparado com a linha
+ * de base da própria tela de carregamento; nenhuma imagem é salva
+ * nem enviada), assinatura do ensino/confirmação manual e uma saída
+ * por tempo quando não há sinal contrário forte. Marcador escondido
+ * não segura a tela; Jogar/interface VISÍVEIS seguram e tentam de
+ * novo. Tirar a tela na mão já dentro do jogo vira assinatura.
+ * Não lê outros apps, não envia
+ * nada para fora do celular; caminhos e diagnóstico ficam no aparelho.
  */
 public class GameHubAutoService extends AccessibilityService {
 
@@ -109,13 +119,13 @@ public class GameHubAutoService extends AccessibilityService {
     static final String MODE_AUTO = "auto";
     static final String MODE_TEACH = "teach";
 
-    // v9: short timings. With a learned path the goal is to get into the game
-    // in a few seconds; the generic automation also got smaller
-    // caps (v8 waited for a stable screen for up to 7-12s, 2.8s per learned
-    // step and fell back to a search of up to 45s).
+    // v9: tempos curtos. Com caminho aprendido a meta é entrar no jogo
+    // em poucos segundos; a automação genérica também ganhou tetos
+    // menores (a v8 esperava tela estável por até 7-12s, 2,8s por passo
+    // aprendido e caía para uma busca de até 45s).
     private static final long ACTIVE_TIMEOUT_MS = 30000L;
     private static final long HOME_ROUTE_TIMEOUT_MS = 8000L;
-    // v11: after the shortcut, wait for the Play button to appear in GameHub.
+    // v11: depois do atalho, esperar o botão Jogar aparecer no GameHub.
     private static final long CHAIN_PLAY_WAIT_MS = 15000L;
     private static final long CHAIN_PLAY_RETRY_MS = 2500L;
     private static final long LEARNED_BUDGET_MS = 7500L;
@@ -144,7 +154,7 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean useHomeShortcut = true;
     private boolean teachHome = false;
 
-    // Home-screen shortcut route (v10, main).
+    // Rota do atalho da tela inicial (v10, principal).
     private static final int ROUTE_HOME = 0;
     private static final int ROUTE_GAMEHUB = 1;
     private int route = ROUTE_GAMEHUB;
@@ -157,7 +167,7 @@ public class GameHubAutoService extends AccessibilityService {
     private String homePageSignature = "";
     private boolean homeSignatureRepeated = false;
     private boolean homeDrawerTried = false;
-    private int homeSearchStage = 0; // 0 no, 1 drawer, 2 field, 3 done
+    private int homeSearchStage = 0; // 0 não, 1 gaveta, 2 campo, 3 feito
     private long homeSearchStageAt = 0L;
     private boolean homeTapped = false;
     private long homeTappedAt = 0L;
@@ -175,7 +185,7 @@ public class GameHubAutoService extends AccessibilityService {
     private String homeLearnedSignatureBefore = "";
     private boolean homeLearnedFailed = false;
 
-    // Shortcut -> GameHub -> Play chain (v11).
+    // Cadeia atalho -> GameHub -> Jogar (v11).
     private boolean chainFromShortcut = false;
     private long chainStartedAt = 0L;
     private long chainGameHubFirstSeenAt = 0L;
@@ -185,10 +195,10 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean chainLearnedPlayTried = false;
     private boolean chainScreenLogged = false;
 
-    // Calm loading screen over the automatic opening (v17).
+    // Tela de carregamento calma sobre a abertura automática (v17).
     private static final int LOADING_NONE = 0;
     private static final int LOADING_ACTIVE = 1;
-    private static final int LOADING_HOLD = 2;   // success: waits for the game
+    private static final int LOADING_HOLD = 2;   // sucesso: espera o jogo
     private static final int LOADING_FAILED = 3;
     private static final int LOADING_DISMISSING = 4;
     private static final long LOADING_SOFT_TIMEOUT_MS = 32000L;
@@ -206,9 +216,24 @@ public class GameHubAutoService extends AccessibilityService {
     private int passThroughCount = 0;
     private int passThroughGeneration = 0;
     private long loadingHoldUntil = 0L;
-    // Entry verification (v18): after the automation taps
-    // Play/shortcut, confirm the game took over before removing it.
+    // Verificação de entrada (v18): depois que a automação toca em
+    // Jogar/atalho, confirmar que o jogo assumiu antes de tirar a tela.
     private static final long VERIFY_TIMEOUT_MS = 30000L;
+    // Eventos de janela e quadro em memória (v19).
+    private String lastEventPkg = "";
+    private String lastEventClass = "";
+    private int lastEventType = 0;
+    private long lastEventAt = 0L;
+    private boolean windowChangedAfterPlay = false;
+    private int[] frameBaseline = null;
+    private int[] framePrevious = null;
+    private float frameDiff = -1f;
+    private float frameMotion = -1f;
+    private float frameDark = -1f;
+    private boolean frameUsable = false;
+    private boolean frameProbeLogged = false;
+    private long lastFrameProbeAt = 0L;
+    private boolean frameProbeInFlight = false;
     private final GameEntryDetector entryDetector = new GameEntryDetector();
     private GameEntryDetector.SavedSignature entrySignature = null;
     private boolean verifyingEntry = false;
@@ -218,9 +243,11 @@ public class GameHubAutoService extends AccessibilityService {
     private long verifyLauncherSince = 0L;
     private String verifyLastReason = "";
     private String verifyLastSnapshot = "";
-    // Opened-game signature capture at the end of teaching (v18).
+    // Captura da assinatura do jogo aberto ao fim do ensino (v18).
     private String captureSigName = "";
     private String captureSigAppId = "";
+    private String captureSigPkg = "";
+    private int captureSigStreak = 0;
     private long captureSigUntil = 0L;
     private final Runnable captureSigPoll = new Runnable() {
         @Override public void run() { pollCaptureSignature(); }
@@ -245,7 +272,7 @@ public class GameHubAutoService extends AccessibilityService {
     private long loadedUntil = 0L;
     private boolean checking = false;
 
-    // State of the current attempt.
+    // Estado da tentativa atual.
     private long attemptStartedAt = 0L;
     private long firstWindowAt = 0L;
     private long stableSince = 0L;
@@ -258,13 +285,13 @@ public class GameHubAutoService extends AccessibilityService {
     private int horizontalScrolls = 0;
     private int detailScrolls = 0;
     private final Set<String> tabsTried = new HashSet<String>();
-    private int searchStage = 0; // 0 not tried, 1 opened search, 2 text entered, 3 done
+    private int searchStage = 0; // 0 não tentou, 1 abriu busca, 2 texto posto, 3 feito
     private long searchStageAt = 0L;
     private long exhaustedSince = 0L;
     private boolean diagStarted = false;
     private final List<String> diagLines = new ArrayList<String>();
 
-    // Learned path (replay).
+    // Caminho aprendido (repetição).
     private final List<LearnedStep> learnedSteps = new ArrayList<LearnedStep>();
     private int learnedIndex = 0;
     private long learnedStepStartedAt = 0L;
@@ -279,13 +306,13 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean learnedTriedLabel = false;
     private boolean learnedOrientationWaitLogged = false;
 
-    // Teach-mode recording.
+    // Gravação do modo ensinar.
     private final List<LearnedStep> recording = new ArrayList<LearnedStep>();
     private long lastRecordedAt = 0L;
     private String lastRecordedSignature = "";
     private boolean teachToastShown = false;
 
-    // Teaching by tap capture (accessibility overlay).
+    // Ensino por captura de toque (overlay de acessibilidade).
     private WindowManager windowManager = null;
     private View teachCaptureView = null;
     private LinearLayout teachPanelView = null;
@@ -328,18 +355,18 @@ public class GameHubAutoService extends AccessibilityService {
         return running;
     }
 
-    // ------------------------------------------------------------ API for Main
+    // ------------------------------------------------------------ API p/ Main
 
-    /** Arms an opening requested by the user. */
+    /** Arma uma abertura pedida pelo usuário. */
     static void arm(Context context, String gameName, String steamAppId,
                     String pkg, boolean waitingActivation) {
         arm(context, gameName, steamAppId, pkg, waitingActivation, true);
     }
 
     /**
-     * Arms an opening. useHomeShortcut=true (default): main route via
-     * the home-screen shortcut; the service goes to the home screen and
-     * taps the game shortcut. false: old route, inside GameHub.
+     * Arma uma abertura. useHomeShortcut=true (padrão): rota principal
+     * pelo atalho da tela inicial; o serviço vai para a tela inicial e
+     * toca no atalho do jogo. false: rota antiga, dentro do GameHub.
      */
     static void arm(Context context, String gameName, String steamAppId,
                     String pkg, boolean waitingActivation,
@@ -348,14 +375,14 @@ public class GameHubAutoService extends AccessibilityService {
                 waitingActivation, MODE_AUTO, useHomeShortcut, false);
     }
 
-    /** Arms teach mode inside GameHub (fallback). */
+    /** Arma o modo ensinar dentro do GameHub (reserva). */
     static void armTeach(Context context, String gameName, String steamAppId,
                          String pkg, boolean waitingActivation) {
         armInternal(context, gameName, steamAppId, pkg,
                 waitingActivation, MODE_TEACH, true, false);
     }
 
-    /** Arms shortcut teaching: records the tap on the home-screen shortcut. */
+    /** Arma o ensino do atalho: grava o toque no atalho da tela inicial. */
     static void armTeachHome(Context context, String gameName,
                              String steamAppId, String pkg,
                              boolean waitingActivation) {
@@ -396,7 +423,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Clears only the pending request; learned paths and diagnostics stay. */
+    /** Limpa só a pendência; caminhos aprendidos e diagnóstico ficam. */
     static void clearPending(Context context) {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove(KEY_NAME).remove(KEY_APP_ID).remove(KEY_PKG)
@@ -445,8 +472,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .apply();
     }
 
-    // Opened-game screen signature (v18), saved with the teach data:
-    // how the screen looked once the game had already entered.
+    // Assinatura da tela do jogo aberto (v18), salva junto do ensino:
+    // como a tela estava quando o jogo já tinha entrado.
     private static String entryKey(String gameName, String steamAppId) {
         if (steamAppId != null && !steamAppId.trim().isEmpty()) {
             return "entry_sig_app_" + steamAppId.trim();
@@ -501,8 +528,8 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Offer to teach after a failure, consumed once when the user
-     * returns to M.A.R.K. Returns {name, appId, package} or null.
+     * Oferta de ensinar depois de uma falha, consumida uma vez quando o
+     * usuário volta ao M.A.R.K. Retorna {nome, appId, pacote} ou null.
      */
     static String[] consumeFailureOffer(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -521,7 +548,7 @@ public class GameHubAutoService extends AccessibilityService {
         return offer;
     }
 
-    /** Teach result ("ok:Name" / "fail:Name"), consumed once. */
+    /** Resultado do ensinar ("ok:Nome" / "fail:Nome"), consumido uma vez. */
     static String consumeTeachResult(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
         String result = prefs.getString(KEY_TEACH_RESULT, "");
@@ -534,14 +561,14 @@ public class GameHubAutoService extends AccessibilityService {
         return result;
     }
 
-    // ------------------------------------------------------------ life cycle
+    // ------------------------------------------------------------ ciclo de vida
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        // Back cancels the loading screen: request the key
-        // filter (also declared in the XML). Outside the loading
-        // screen, onKeyEvent consumes nothing.
+        // Voltar cancela a tela de carregamento: pede o filtro de
+        // teclas (também declarado no XML). Fora da tela de
+        // carregamento, onKeyEvent não consome nada.
         try {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info != null && (info.flags
@@ -574,7 +601,7 @@ public class GameHubAutoService extends AccessibilityService {
                 if (teachHome) goHomeForTeach();
                 else openTargetApp();
             } else if (useHomeShortcut) {
-                // Shortcut route: checkNow goes to the home screen.
+                // Rota do atalho: checkNow vai para a tela inicial.
                 showLoading();
             } else {
                 openTargetApp();
@@ -586,14 +613,34 @@ public class GameHubAutoService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
+        // Registrar o evento antes de qualquer retorno: na verificação
+        // de entrada ele é um sinal (janela/pacote/classe mudaram).
+        try {
+            CharSequence ep = event.getPackageName();
+            if (ep != null && ep.length() > 0) {
+                lastEventPkg = ep.toString();
+                lastEventClass = textOf(event.getClassName());
+                lastEventType = event.getEventType();
+                lastEventAt = System.currentTimeMillis();
+                if (verifyingEntry
+                        && event.getEventType()
+                                == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        && !lastEventPkg.equals(getPackageName())
+                        && !lastEventPkg.equals("com.android.systemui")
+                        && !isLauncherPackage(lastEventPkg)) {
+                    windowChangedAfterPlay = true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
         loadPending();
         if (pendingName.isEmpty()) return;
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;
         String eventPkg = pkgCs.toString();
         if (verifyingEntry) {
-            // Verifying entry: a new event means check now, without
-            // letting the automation declare success again.
+            // Verificando a entrada: evento novo = conferir já, sem
+            // deixar a automação declarar sucesso de novo.
             handler.removeCallbacks(loadingHoldPoll);
             handler.postDelayed(loadingHoldPoll, 150L);
             return;
@@ -601,9 +648,9 @@ public class GameHubAutoService extends AccessibilityService {
         boolean isTarget = targetPackages.contains(eventPkg);
         boolean isLauncher = isLauncherPackage(eventPkg);
         if (MODE_AUTO.equals(pendingMode)) {
-            // Shortcut tapped and left the launcher. If it opened GameHub, the
-            // chain continues: Play still has to be tapped in there.
-            // If it went to another window, the game is already opening.
+            // Atalho tocado e saiu do launcher. Se abriu o GameHub, a
+            // cadeia continua: ainda falta tocar em Jogar lá dentro.
+            // Se foi para outra janela, o jogo já está abrindo.
             if (route == ROUTE_HOME && homeTapped && !isLauncher
                     && !eventPkg.equals(getPackageName())
                     && !eventPkg.equals("com.android.systemui")
@@ -617,9 +664,9 @@ public class GameHubAutoService extends AccessibilityService {
                 }
                 return;
             }
-            // In the chain, leaving GameHub for another window (after the
-            // shortcut or the Play tap) is the game loading: do not
-            // interfere.
+            // Na cadeia, sair do GameHub para outra janela (depois do
+            // atalho ou do toque em Jogar) é o jogo carregando: não
+            // interferir.
             if (route == ROUTE_GAMEHUB && chainFromShortcut
                     && !isTarget && !isLauncher
                     && !eventPkg.equals(getPackageName())
@@ -632,8 +679,8 @@ public class GameHubAutoService extends AccessibilityService {
                 finishAuto(true, "");
                 return;
             }
-            // After the last learned tap (Play), leaving the GameHub window
-            // for another window is the game opening.
+            // Depois do último toque aprendido (Jogar), sair da janela do
+            // GameHub para outra janela é o jogo abrindo.
             if (route == ROUTE_GAMEHUB && learnedAwaitingChange
                     && learnedIndex >= learnedSteps.size() - 1
                     && !isTarget && !isLauncher
@@ -659,7 +706,7 @@ public class GameHubAutoService extends AccessibilityService {
             finishTeach(true, true);
             return;
         }
-        // Teaching: click fallback only in the right window (launcher/GameHub).
+        // Ensino: reserva por clique só na janela certa (launcher/GameHub).
         boolean teachWindow = teachHome ? isLauncher : isTarget;
         if (teachWindow
                 && event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED
@@ -678,9 +725,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Back during the loading screen cancels the opening (the overlay
-     * window is not focusable, so the key comes through here).
-     * With no loading screen, no key is consumed.
+     * Voltar durante a tela de carregamento cancela a abertura (a
+     * janela do overlay não é focável, então a tecla vem por aqui).
+     * Sem tela de carregamento, nenhuma tecla é consumida.
      */
     @Override
     public boolean onKeyEvent(KeyEvent event) {
@@ -713,7 +760,7 @@ public class GameHubAutoService extends AccessibilityService {
         super.onDestroy();
     }
 
-    // ------------------------------------------------------------ pending request
+    // ------------------------------------------------------------ pendência
 
     private void loadPending() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -730,7 +777,7 @@ public class GameHubAutoService extends AccessibilityService {
             if (name != null && !name.isEmpty()
                     && until < System.currentTimeMillis()
                     && until == loadedUntil && !pendingName.isEmpty()) {
-                // Expired mid-attempt: closes with diagnostics.
+                // Expirou no meio da tentativa: fecha com diagnóstico.
                 if (MODE_TEACH.equals(pendingMode)) finishTeach(false, false);
                 else finishAuto(false, "tempo esgotado");
             } else if (name != null && !name.isEmpty()) {
@@ -743,9 +790,9 @@ public class GameHubAutoService extends AccessibilityService {
             targetPackageOrder.clear();
             deadline = 0L;
             loadedUntil = 0L;
-            // If the attempt ended in success/failure, the loading
-            // screen has a life of its own (hold/message); it only leaves
-            // here if it was still in the middle of the automation.
+            // Se a tentativa acabou em sucesso/falha, a tela de
+            // carregamento tem vida própria (hold/mensagem); só sai
+            // aqui se ainda estava no meio da automação.
             removeLoadingUnlessHolding();
             return;
         }
@@ -761,8 +808,8 @@ public class GameHubAutoService extends AccessibilityService {
             targetPackages.clear();
             targetPackageOrder.clear();
             addTargetPackage(pkg);
-            // Known GameHub/GameNative variants: the window of
-            // any of them counts as "inside GameHub" in the fallback.
+            // Variantes conhecidas do GameHub/GameNative: a janela de
+            // qualquer uma conta como "dentro do GameHub" na reserva.
             addTargetPackage("com.xiaoji.egggame");
             addTargetPackage("gamehub.org");
             addTargetPackage("gamehub.lite");
@@ -774,7 +821,7 @@ public class GameHubAutoService extends AccessibilityService {
             loadLearnedSteps();
             loadHomeSteps();
             if (MODE_TEACH.equals(pendingMode)) {
-                // Teaching needs to see and tap the real screen.
+                // Ensinar precisa ver e tocar na tela de verdade.
                 removeLoadingNow();
                 if (teachHome) goHomeForTeach();
             }
@@ -861,6 +908,15 @@ public class GameHubAutoService extends AccessibilityService {
         verifyLauncherSince = 0L;
         verifyLastReason = "";
         verifyLastSnapshot = "";
+        windowChangedAfterPlay = false;
+        frameBaseline = null;
+        framePrevious = null;
+        frameDiff = -1f;
+        frameMotion = -1f;
+        frameDark = -1f;
+        frameUsable = false;
+        frameProbeLogged = false;
+        lastFrameProbeAt = 0L;
         entryDetector.reset();
         removeTeachOverlay();
         teachCaptureArmed = false;
@@ -901,13 +957,13 @@ public class GameHubAutoService extends AccessibilityService {
         if (targetPackages.add(pkg)) targetPackageOrder.add(pkg);
     }
 
-    /** Goes to the home screen to teach the shortcut. */
+    /** Vai para a tela inicial para ensinar o atalho. */
     private void goHomeForTeach() {
         if (getPackageName().equals(defaultHomePackageFresh())) {
-            // Console mode: the "home screen" is M.A.R.K's grid and the
-            // GameHub shortcut is not on it. Do not teach here (the
-            // recorded tap would be on its own grid); Main offers
-            // teaching inside GameHub.
+            // Modo console: a "tela inicial" é a grade do M.A.R.K e o
+            // atalho do GameHub não está nela. Não ensinar aqui (o
+            // toque gravado seria na própria grade); o Main oferece
+            // ensinar dentro do GameHub.
             diagStart();
             diagTimed("Ensino do atalho cancelado: M.A.R.K é a tela "
                     + "inicial (modo console).");
@@ -952,26 +1008,25 @@ public class GameHubAutoService extends AccessibilityService {
                 Toast.LENGTH_LONG).show();
     }
 
-    // ------------------------------------------------- loading screen
+    // ------------------------------------------------- tela de carregamento
 
     /**
-     * Calm loading screen over the WHOLE automatic opening
-     * (shortcut -> GameHub -> Play, and the inside-GameHub route in
-     * console mode), replacing the small badge of earlier versions.
+     * Tela de carregamento calma sobre TODA a abertura automática
+     * (atalho -> GameHub -> Jogar e a rota por dentro do GameHub no
+     * modo console), no lugar do selo pequeno das versões anteriores.
      *
-     * How the automation sees and clicks underneath: the window is
-     * TYPE_ACCESSIBILITY_OVERLAY (the service could already create
-     * one, as with the badge and the teach panel — no new permission),
-     * full-screen and opaque, but NOT focusable. Reading nodes does
-     * not depend on the window being visible: foregroundRoot()/
-     * getWindows() ignore the overlay window and read the
-     * launcher/GameHub normally, and the main click is ACTION_CLICK
-     * on the node, which does not go through touch. Only fallback
-     * gestures (dispatchGesture) would hit the overlay; for those,
-     * dispatchGestureCovered() makes the window non-touchable only
-     * for the instant of the gesture — it stays on screen, opaque,
-     * without exposing the scramble — and captures touch again right
-     * after (a user tap never lands blind on the launcher/GameHub).
+     * Como a automação enxerga e clica por baixo: a janela é
+     * TYPE_ACCESSIBILITY_OVERLAY (o serviço já podia criar, como no
+     * selo e no painel de ensino — nenhuma permissão nova), em tela
+     * cheia e opaca, mas NÃO focável. Ler nós não depende de a janela
+     * estar visível: foregroundRoot()/getWindows() ignoram a janela do
+     * overlay e leem launcher/GameHub normalmente, e o clique
+     * principal é ACTION_CLICK no nó, que não passa por toque. Só os
+     * gestos de reserva (dispatchGesture) bateriam no overlay; para
+     * eles, dispatchGestureCovered() torna a janela não tocável só no
+     * instante do gesto — ela continua na tela, opaca, sem expor o
+     * corre — e volta a capturar toque logo depois (toque do usuário
+     * nunca cai cego no launcher/GameHub).
      */
     private boolean showLoading() {
         if (!MODE_AUTO.equals(pendingMode) || pendingName.isEmpty()) {
@@ -982,7 +1037,7 @@ public class GameHubAutoService extends AccessibilityService {
                     || loadingState == LOADING_FAILED
                     || loadingState == LOADING_DISMISSING
                     || !pendingName.equals(loadingForName)) {
-                // New attempt over the previous screen.
+                // Nova tentativa por cima da tela anterior.
                 cancelLoadingTimers();
                 loadingView.animate().cancel();
                 loadingView.setAlpha(1f);
@@ -1014,11 +1069,11 @@ public class GameHubAutoService extends AccessibilityService {
                         });
             }
             loadingView.setGameName(pendingName);
-            // v18: REAL screen size, not MATCH_PARENT. With
-            // MATCH_PARENT the window can stop before the navigation
-            // bar/cutout and leave a piece of the scramble showing at
-            // the edge (what the user saw). Origin (0,0) + real size +
-            // cutout allowed = full coverage.
+            // v18: tamanho REAL da tela, não MATCH_PARENT. Com
+            // MATCH_PARENT a janela pode parar antes da barra de
+            // navegação/recorte e sobrar um pedaço do corre aparecendo
+            // na borda (foi o que o usuário viu). Origem (0,0) +
+            // tamanho real + recorte liberado = cobertura total.
             Point real = realScreenSize();
             loadingLp = new WindowManager.LayoutParams(
                     real.x, real.y,
@@ -1097,7 +1152,7 @@ public class GameHubAutoService extends AccessibilityService {
         handler.removeCallbacks(loadingFailedDismiss);
     }
 
-    /** Took too long: message + "Fechar" (Close), without trapping anyone. */
+    /** Demorou demais: mensagem + Fechar, sem prender a pessoa. */
     private void onLoadingSoftTimeout() {
         if (!loadingShown || loadingState != LOADING_ACTIVE) return;
         loadingState = LOADING_FAILED;
@@ -1110,15 +1165,15 @@ public class GameHubAutoService extends AccessibilityService {
                 + "continua por baixo até o teto dela).");
     }
 
-    // ------------------------------------------ entry verification
+    // ------------------------------------------ verificação de entrada
 
     /**
-     * The automation did its part (tapped the shortcut/Play or left
-     * GameHub). Now CONFIRM entry instead of assuming it: the calm
-     * screen stays until GameEntryDetector confirms, taps Play again
-     * if still in GameHub, or explains what was missing.
-     * Returns false if there is no loading screen (then it ends as
-     * before, without visual verification).
+     * A automação fez a parte dela (tocou no atalho/Jogar ou saiu do
+     * GameHub). Agora CONFIRMAR que entrou, em vez de presumir: a tela
+     * calma fica até o GameEntryDetector confirmar, tentar Jogar de
+     * novo se continuar no GameHub, ou explicar o que faltou.
+     * Retorna false se não há tela de carregamento (aí encerra como
+     * antes, sem verificação visual).
      */
     private boolean beginEntryVerification() {
         if (!loadingShown) return false;
@@ -1139,16 +1194,29 @@ public class GameHubAutoService extends AccessibilityService {
         if (entrySignature == null) {
             entrySignature = loadEntrySignature(pendingName, pendingAppId);
         }
-        // The pending attempt stays alive during verification (so it can
-        // tap Play again and save the signature); its deadline becomes
-        // the verification deadline.
-        // Pending deadline a bit past the verification one, so
-        // loadPending does not expire the attempt mid-check.
+        // A pendência continua viva durante a verificação (para poder
+        // tocar em Jogar de novo e salvar a assinatura); o prazo dela
+        // vira o prazo da verificação.
+        // Prazo da pendência um pouco além do da verificação, para o
+        // loadPending não expirar a tentativa no meio da conferência.
         deadline = verifyStartedAt + VERIFY_TIMEOUT_MS + 15000L;
         loadedUntil = deadline;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putLong(KEY_UNTIL, deadline).apply();
         loadingHoldUntil = verifyStartedAt + VERIFY_TIMEOUT_MS;
+        windowChangedAfterPlay = false;
+        frameBaseline = null;
+        framePrevious = null;
+        frameDiff = -1f;
+        frameMotion = -1f;
+        frameDark = -1f;
+        frameUsable = false;
+        frameProbeLogged = false;
+        // Linha de base do quadro: a própria tela de carregamento.
+        // Se o sistema capturar o overlay, os quadros seguintes serão
+        // quase iguais a ela e o sinal é descartado; se capturar o
+        // que está embaixo, a diferença vira sinal de jogo.
+        probeFrame(true);
         handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
         handler.postDelayed(loadingHoldPoll, 300L);
         diagTimed("Verificando se entrou no jogo (assinatura do ensino: "
@@ -1163,14 +1231,34 @@ public class GameHubAutoService extends AccessibilityService {
         if (!loadingShown || loadingState != LOADING_HOLD
                 || !verifyingEntry) return;
         long now = System.currentTimeMillis();
+        if (now - lastFrameProbeAt >= 1600L) probeFrame(false);
         GameEntryDetector.Snapshot snap = snapshotForeground();
+        long elapsed = now - verifyStartedAt;
         GameEntryDetector.Result result = entryDetector.evaluate(
-                snap, entrySignature, true, homeTapped);
-        String summary = snap.pkg + " · " + snap.nodeCount + " nós · "
-                + Math.round(snap.coverage * 100) + "% da tela"
+                snap, entrySignature, true, homeTapped, elapsed);
+        String summary = snap.pkg + " · janela " + snap.windowBounds
+                + " (" + Math.round(snap.coverage * 100) + "%)"
+                + (snap.windowTitle.isEmpty() ? ""
+                        : " · título \"" + snap.windowTitle + "\"")
+                + " · " + snap.nodeCount + " nós ("
+                + snap.visibleNodeCount + " visíveis)"
                 + (snap.landscape ? " · deitado" : " · em pé")
                 + (snap.playVisible ? " · Jogar visível" : "")
-                + (snap.gameHubUi ? " · interface do GameHub" : "");
+                + (snap.gameHubUi ? " · interface visível" : "")
+                + (snap.gameHubUiHidden ? " · interface só escondida" : "")
+                + " · evento " + snap.eventPkg + "/"
+                + snap.eventClass
+                + (snap.windowChangedAfterPlay
+                        ? " · janela mudou após Jogar" : "")
+                + (snap.frameUsable
+                        ? " · quadro diff " + Math.round(snap.frameDiff)
+                                + " movimento "
+                                + Math.round(snap.frameMotion)
+                                + " escuro "
+                                + Math.round(snap.frameDark * 100) + "%"
+                        : " · quadro indisponível")
+                + " · janelas [" + snap.windowsSummary + "]"
+                + " · " + (elapsed / 1000L) + "s";
         if (!summary.equals(verifyLastSnapshot)
                 || !result.reason.equals(verifyLastReason)) {
             verifyLastSnapshot = summary;
@@ -1211,8 +1299,8 @@ public class GameHubAutoService extends AccessibilityService {
             }
             case STILL_GAMEHUB: {
                 verifyLauncherSince = 0L;
-                long elapsed = now - verifyStartedAt;
-                boolean retryDue = verifyRetries < 2
+                boolean retryDue = snap.strongContrary()
+                        && verifyRetries < 2
                         && elapsed >= 3000L
                         && now - verifyLastRetryAt >= 3000L;
                 if (retryDue && snap.playVisible && tapPlayAgain()) {
@@ -1234,10 +1322,12 @@ public class GameHubAutoService extends AccessibilityService {
                             + verifyRetries + "/2).");
                     break;
                 }
-                if (elapsed >= 14000L && verifyRetries >= 2) {
+                if (snap.strongContrary() && elapsed >= 16000L
+                        && verifyRetries >= 2) {
                     failVerification("Não entrou no jogo.",
-                            "Toquei em Jogar, mas o GameHub "
-                                    + "continuou na tela.");
+                            "O GameHub continuou na tela. "
+                                    + "Detalhe no diagnóstico "
+                                    + "(bolinha → Configurações).");
                     return;
                 }
                 break;
@@ -1249,8 +1339,9 @@ public class GameHubAutoService extends AccessibilityService {
 
         if (now >= loadingHoldUntil) {
             failVerification("Não confirmei a entrada.",
-                    "Se o jogo abriu, segure a tela para sair. "
-                            + "Detalhe no diagnóstico.");
+                    "Se o jogo abriu, segure a tela para sair — "
+                            + "eu aprendo para a próxima. Diagnóstico "
+                            + "na bolinha → Configurações.");
             return;
         }
         handler.postDelayed(loadingHoldPoll, 320L);
@@ -1304,53 +1395,168 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Foto da janela em primeiro plano para o detector. */
+    /**
+     * Foto da janela em primeiro plano para o detector (v19).
+     *
+     * Não depende só de nós: traz bounds/título/ativa da JANELA,
+     * resumo de todas as janelas de aplicativo, último evento de
+     * janela e o quadro em memória. Marcadores da interface só contam
+     * se o nó estiver VISÍVEL — a árvore do GameHub pode seguir atrás
+     * do jogo com marcadores escondidos, e era isso que prendia a
+     * tela na v18.
+     */
     private GameEntryDetector.Snapshot snapshotForeground() {
         GameEntryDetector.Snapshot snap = new GameEntryDetector.Snapshot();
         Point real = realScreenSize();
         snap.landscape = real.x > real.y;
-        AccessibilityNodeInfo root = foregroundRoot();
+        snap.eventPkg = lastEventPkg;
+        snap.eventClass = lastEventClass;
+        snap.msSinceWindowEvent = lastEventAt > 0L
+                ? System.currentTimeMillis() - lastEventAt : -1L;
+        snap.windowChangedAfterPlay = windowChangedAfterPlay;
+        snap.frameDiff = frameDiff;
+        snap.frameMotion = frameMotion;
+        snap.frameDark = frameDark;
+        snap.frameUsable = frameUsable;
+
+        AccessibilityNodeInfo root = null;
+        StringBuilder windows = new StringBuilder();
+        try {
+            List<android.view.accessibility.AccessibilityWindowInfo> list =
+                    getWindows();
+            AccessibilityNodeInfo bestRoot = null;
+            int bestScore = -1;
+            if (list != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo w
+                        : list) {
+                    if (w.getType() != android.view.accessibility
+                            .AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue;
+                    }
+                    AccessibilityNodeInfo r = w.getRoot();
+                    String pkg = "";
+                    if (r != null) {
+                        CharSequence cs = r.getPackageName();
+                        pkg = cs != null ? cs.toString() : "";
+                    }
+                    Rect wb = new Rect();
+                    try { w.getBoundsInScreen(wb); } catch (Exception e) {}
+                    if (windows.length() > 0) windows.append(", ");
+                    windows.append(pkg.isEmpty() ? "?" : pkg)
+                            .append(" ").append(wb.width()).append("x")
+                            .append(wb.height())
+                            .append(w.isActive() ? " ativa" : "")
+                            .append(w.isFocused() ? " focada" : "");
+                    if (r == null || pkg.isEmpty()
+                            || pkg.equals(getPackageName())
+                            || pkg.equals("com.android.systemui")) {
+                        recycle(r);
+                        continue;
+                    }
+                    int score = (w.isActive() ? 4 : 0)
+                            + (w.isFocused() ? 2 : 0)
+                            + (wb.width() >= real.x * 0.9f
+                                    && wb.height() >= real.y * 0.9f
+                                    ? 1 : 0);
+                    if (score > bestScore) {
+                        recycle(bestRoot);
+                        bestRoot = r;
+                        bestScore = score;
+                        snap.windowTitle = textOf(w.getTitle()).trim();
+                        snap.windowBounds = wb.width() + "x"
+                                + wb.height() + "@" + wb.left + ","
+                                + wb.top;
+                        snap.windowActive = w.isActive();
+                        snap.windowFocused = w.isFocused();
+                        long screenArea = (long) real.x * real.y;
+                        if (screenArea > 0 && wb.width() > 0
+                                && wb.height() > 0) {
+                            snap.coverage = Math.min(1f,
+                                    (float) ((long) wb.width()
+                                            * wb.height()) / screenArea);
+                        }
+                    } else {
+                        recycle(r);
+                    }
+                }
+            }
+            root = bestRoot;
+        } catch (Exception ignored) {
+        }
+        snap.windowsSummary = windows.toString();
+        if (root == null) {
+            root = getRootInActiveWindow();
+            if (root != null) {
+                CharSequence cs = root.getPackageName();
+                String pkg = cs != null ? cs.toString() : "";
+                if (pkg.equals(getPackageName())
+                        || pkg.equals("com.android.systemui")) {
+                    // Só o overlay/sistema: janela ilegível, mas o
+                    // último evento ainda diz onde estávamos.
+                    recycle(root);
+                    return snap;
+                }
+            }
+        }
         if (root == null) return snap;
         try {
             CharSequence cs = root.getPackageName();
             snap.pkg = cs != null ? cs.toString() : "";
-            snap.targetPkg = targetPackages.contains(snap.pkg);
+            snap.targetPkg = targetPackages.contains(snap.pkg)
+                    || snap.pkg.equals(captureSigPkg);
             snap.launcher = isLauncherPackage(snap.pkg);
             snap.self = snap.pkg.equals(getPackageName());
             snap.systemUi = snap.pkg.equals("com.android.systemui");
             snap.className = textOf(root.getClassName());
-            Rect bounds = new Rect();
-            root.getBoundsInScreen(bounds);
-            long screenArea = (long) real.x * real.y;
-            if (screenArea > 0 && bounds.width() > 0
-                    && bounds.height() > 0) {
-                snap.coverage = Math.min(1f,
-                        (float) ((long) bounds.width() * bounds.height())
-                                / screenArea);
+            if (snap.coverage <= 0f) {
+                Rect bounds = new Rect();
+                root.getBoundsInScreen(bounds);
+                snap.windowBounds = bounds.width() + "x"
+                        + bounds.height() + "@" + bounds.left + ","
+                        + bounds.top;
+                long screenArea = (long) real.x * real.y;
+                if (screenArea > 0 && bounds.width() > 0
+                        && bounds.height() > 0) {
+                    snap.coverage = Math.min(1f,
+                            (float) ((long) bounds.width()
+                                    * bounds.height()) / screenArea);
+                }
             }
+            String titleNorm = normalize(snap.windowTitle);
+            snap.titleMatchesGame = !pendingNormalized.isEmpty()
+                    && !titleNorm.isEmpty()
+                    && titleNorm.contains(pendingNormalized);
             List<AccessibilityNodeInfo> nodes = collectLimited(root, 900);
             try {
                 snap.nodeCount = nodes.size();
+                int visible = 0;
+                for (AccessibilityNodeInfo node : nodes) {
+                    if (node.isVisibleToUser()) visible++;
+                }
+                snap.visibleNodeCount = visible;
                 snap.playVisible = findPlayButton(nodes) != null;
                 snap.installVisible = findInstallButton(nodes) != null;
-                boolean detail = looksLikeDetailScreen(nodes);
-                boolean tab = false;
+                boolean detailVisible = looksLikeDetailScreen(nodes, true);
+                boolean detailAny = looksLikeDetailScreen(nodes, false);
+                boolean tabVisible = false;
+                boolean tabAny = false;
                 for (AccessibilityNodeInfo node : nodes) {
                     String label = normalize(textOf(node.getText()) + " "
                             + textOf(node.getContentDescription()));
                     if (label.isEmpty()) continue;
                     if (isTabLabel(label) || label.equals("gamehub")) {
-                        tab = true;
+                        tabAny = true;
+                        if (node.isVisibleToUser()) tabVisible = true;
                     }
-                    if (label.length() >= 2 && label.length() <= 60
+                    if (node.isVisibleToUser()
+                            && label.length() >= 2 && label.length() <= 60
                             && snap.labels.size() < 48) {
                         snap.labels.add(label);
                     }
                 }
-                snap.gameHubUi = detail || tab
-                        || (snap.targetPkg && snap.nodeCount > 40
-                                && (snap.playVisible
-                                        || snap.installVisible));
+                snap.gameHubUi = detailVisible || tabVisible;
+                snap.gameHubUiHidden = !snap.gameHubUi
+                        && (detailAny || tabAny);
             } finally {
                 for (AccessibilityNodeInfo node : nodes) recycle(node);
             }
@@ -1359,6 +1565,141 @@ public class GameHubAutoService extends AccessibilityService {
             recycle(root);
         }
         return snap;
+    }
+
+    // ---------------- quadro em memória (v19, sem salvar imagem)
+
+    /**
+     * Captura um quadro pequeno SÓ em memória para comparar com a
+     * linha de base da tela de carregamento. Nenhuma imagem é salva
+     * nem enviada; guardamos só números (diferença, movimento,
+     * escuridão) de uma miniatura 32x18 descartada em seguida.
+     * Se o sistema capturar o próprio overlay, os quadros serão
+     * quase iguais à base e o sinal é marcado inutilizável.
+     */
+    private void probeFrame(final boolean baseline) {
+        if (Build.VERSION.SDK_INT < 30 || frameProbeInFlight) return;
+        frameProbeInFlight = true;
+        lastFrameProbeAt = System.currentTimeMillis();
+        try {
+            Executor executor = new Executor() {
+                @Override public void execute(Runnable command) {
+                    handler.post(command);
+                }
+            };
+            takeScreenshot(Display.DEFAULT_DISPLAY, executor,
+                    new TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(
+                                ScreenshotResult result) {
+                            frameProbeInFlight = false;
+                            try {
+                                HardwareBuffer buffer =
+                                        result.getHardwareBuffer();
+                                Bitmap bitmap = Bitmap
+                                        .wrapHardwareBuffer(buffer,
+                                                result.getColorSpace());
+                                if (bitmap == null) {
+                                    buffer.close();
+                                    return;
+                                }
+                                Bitmap copy = bitmap.copy(
+                                        Bitmap.Config.ARGB_8888, false);
+                                bitmap.recycle();
+                                buffer.close();
+                                if (copy == null) return;
+                                int[] thumb = thumbnailGray(copy);
+                                copy.recycle();
+                                if (thumb == null) return;
+                                if (baseline || frameBaseline == null) {
+                                    frameBaseline = thumb;
+                                    framePrevious = thumb;
+                                    frameDiff = 0f;
+                                    frameMotion = 0f;
+                                    frameDark = darkRatio(thumb);
+                                    frameUsable = false;
+                                    return;
+                                }
+                                frameDiff = meanAbsDiff(thumb,
+                                        frameBaseline);
+                                frameMotion = framePrevious != null
+                                        ? meanAbsDiff(thumb,
+                                                framePrevious) : 0f;
+                                frameDark = darkRatio(thumb);
+                                framePrevious = thumb;
+                                // Quadro quase igual à base = o sistema
+                                // capturou o overlay; não usar como
+                                // sinal. Diferente = é o que está em
+                                //baixo (jogo/GameHub).
+                                frameUsable = frameDiff >= 6f;
+                                if (!frameProbeLogged) {
+                                    frameProbeLogged = true;
+                                    diagTimed("Quadro em memória: diff "
+                                            + Math.round(frameDiff)
+                                            + " vs tela de carregamento"
+                                            + (frameUsable
+                                                    ? " (utilizável)"
+                                                    : " (capturou o "
+                                                            + "overlay; "
+                                                            + "descartado)")
+                                            + ". Nenhuma imagem salva.");
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            frameProbeInFlight = false;
+                            frameUsable = false;
+                            if (!frameProbeLogged) {
+                                frameProbeLogged = true;
+                                diagTimed("Quadro em memória "
+                                        + "indisponível (erro "
+                                        + errorCode + "); seguindo sem "
+                                        + "esse sinal.");
+                            }
+                        }
+                    });
+        } catch (Exception e) {
+            frameProbeInFlight = false;
+        }
+    }
+
+    private int[] thumbnailGray(Bitmap bitmap) {
+        try {
+            Bitmap small = Bitmap.createScaledBitmap(bitmap, 32, 18,
+                    true);
+            int[] pixels = new int[32 * 18];
+            small.getPixels(pixels, 0, 32, 0, 0, 32, 18);
+            if (small != bitmap) small.recycle();
+            int[] gray = new int[pixels.length];
+            for (int i = 0; i < pixels.length; i++) {
+                int c = pixels[i];
+                gray[i] = (Color.red(c) * 3 + Color.green(c) * 6
+                        + Color.blue(c)) / 10;
+            }
+            return gray;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private float meanAbsDiff(int[] a, int[] b) {
+        if (a == null || b == null || a.length != b.length
+                || a.length == 0) return 0f;
+        long sum = 0L;
+        for (int i = 0; i < a.length; i++) {
+            sum += Math.abs(a[i] - b[i]);
+        }
+        return (float) sum / a.length;
+    }
+
+    private float darkRatio(int[] gray) {
+        if (gray == null || gray.length == 0) return -1f;
+        int dark = 0;
+        for (int v : gray) if (v < 28) dark++;
+        return (float) dark / gray.length;
     }
 
     private List<AccessibilityNodeInfo> collectLimited(
@@ -1381,7 +1722,7 @@ public class GameHubAutoService extends AccessibilityService {
         return out;
     }
 
-    // ---------------- opened-game signature (teach save)
+    // ---------------- assinatura do jogo aberto (save do ensino)
 
     private GameEntryDetector.SavedSignature loadEntrySignature(
             String name, String appId) {
@@ -1400,6 +1741,7 @@ public class GameHubAutoService extends AccessibilityService {
             sig.landscape = o.optBoolean("landscape", false);
             sig.coverage = (float) o.optDouble("coverage", 0);
             sig.className = o.optString("class", "");
+            sig.windowTitle = o.optString("title", "");
             JSONArray labels = o.optJSONArray("labels");
             if (labels != null) {
                 for (int i = 0; i < labels.length() && i < 48; i++) {
@@ -1423,6 +1765,7 @@ public class GameHubAutoService extends AccessibilityService {
             o.put("landscape", snap.landscape);
             o.put("coverage", snap.coverage);
             o.put("class", snap.className);
+            o.put("title", snap.windowTitle);
             JSONArray labels = new JSONArray();
             for (String label : snap.labels) labels.put(label);
             o.put("labels", labels);
@@ -1443,16 +1786,21 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * At the end of teaching, wait for the game to take over and
-     * save its screen signature with the learned path. If the final
-     * screen is still the GameHub UI, save nothing (a wrong
-     * signature would confirm false entries later).
+     * Ao fim do ensino, esperar o jogo assumir e salvar a assinatura
+     * da tela dele junto do caminho aprendido. Se a tela final ainda
+     * for a interface do GameHub, não salva nada (assinatura errada
+     * confirmaria entrada falsa depois).
      */
     private void startCaptureSignature(String name, String appId) {
         if (name == null || name.isEmpty()) return;
         captureSigName = name;
         captureSigAppId = appId != null ? appId : "";
-        captureSigUntil = System.currentTimeMillis() + 15000L;
+        captureSigPkg = targetPackageOrder.isEmpty()
+                ? "com.xiaoji.egggame" : targetPackageOrder.get(0);
+        captureSigStreak = 0;
+        // 25s: no ensino do atalho o jogo ainda pode estar na tela
+        // de detalhe esperando o toque em Jogar do próprio usuário.
+        captureSigUntil = System.currentTimeMillis() + 25000L;
         handler.removeCallbacks(captureSigPoll);
         handler.postDelayed(captureSigPoll, 600L);
         diagTimed("Ensino: aguardando o jogo assumir para salvar a "
@@ -1466,13 +1814,29 @@ public class GameHubAutoService extends AccessibilityService {
             captureSigName = "";
             return;
         }
+        // O ensino já encerrou e limpou os pacotes-alvo; recolocar
+        // para o snapshot reconhecer o GameHub como alvo (na v18 ele
+        // virava "outro pacote" e a assinatura saía errada/nenhuma).
+        if (targetPackages.isEmpty()) {
+            addTargetPackage(captureSigPkg);
+            addTargetPackage("com.xiaoji.egggame");
+            addTargetPackage("gamehub.org");
+            addTargetPackage("gamehub.lite");
+            addTargetPackage("app.gamenative");
+        }
         GameEntryDetector.Snapshot snap = snapshotForeground();
-        if (GameEntryDetector.worthSaving(snap)) {
-            String name = captureSigName;
-            String appId = captureSigAppId;
-            captureSigName = "";
-            saveEntrySignature(name, appId, snap, "ensino");
-            return;
+        if (GameEntryDetector.worthSaving(snap)
+                && !snap.strongContrary()) {
+            captureSigStreak++;
+            if (captureSigStreak >= 2) {
+                String name = captureSigName;
+                String appId = captureSigAppId;
+                captureSigName = "";
+                saveEntrySignature(name, appId, snap, "ensino");
+                return;
+            }
+        } else {
+            captureSigStreak = 0;
         }
         if (System.currentTimeMillis() >= captureSigUntil) {
             diagTimed("Ensino: assinatura não salva — a tela final era "
@@ -1487,9 +1851,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Failure: short message + "Fechar" (Close) button on the screen
-     * itself (it goes away on its own in ~9s). Returns false if the
-     * screen is not open, so the caller shows the fallback toast.
+     * Falha: mensagem curta + botão Fechar na própria tela (some
+     * sozinha em ~9s). Retorna false se a tela não está aberta, para
+     * quem chama mostrar o toast de reserva.
      */
     private boolean showLoadingFailed(String reason) {
         if (!loadingShown && !showLoading()) return false;
@@ -1530,9 +1894,29 @@ public class GameHubAutoService extends AccessibilityService {
         return true;
     }
 
-    /** Long-press or Back: cancels the pending automation and leaves. */
+    /**
+     * Toque longo ou Voltar: cancela a automação pendente e sai.
+     * Se a tela por baixo já é o jogo, isso é confirmação manual:
+     * salvar a assinatura para a próxima abertura confirmar sozinha.
+     */
     private void cancelLoadingByUser() {
         if (!loadingShown || loadingState == LOADING_DISMISSING) return;
+        try {
+            if (!pendingName.isEmpty()
+                    && MODE_AUTO.equals(pendingMode)) {
+                GameEntryDetector.Snapshot snap = snapshotForeground();
+                if (GameEntryDetector.worthSavingManual(snap)) {
+                    saveEntrySignature(pendingName, pendingAppId, snap,
+                            "confirmação manual (tirou a tela já no "
+                                    + "jogo)");
+                } else {
+                    diagTimed("Tela tirada na mão, mas por baixo era "
+                            + snap.pkg + " (" + snap.nodeCount
+                            + " nós); assinatura não salva.");
+                }
+            }
+        } catch (Exception ignored) {
+        }
         verifyingEntry = false;
         boolean wasPending = !pendingName.isEmpty()
                 && MODE_AUTO.equals(pendingMode);
@@ -1549,7 +1933,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Fade out and remove the window. */
+    /** Fade de saída e remoção da janela. */
     private void hideLoading(long fadeMs) {
         if (!loadingShown || loadingState == LOADING_DISMISSING) return;
         loadingState = LOADING_DISMISSING;
@@ -1571,7 +1955,7 @@ public class GameHubAutoService extends AccessibilityService {
                 }).start();
     }
 
-    /** Remove right away, no fade (teaching, service turning off). */
+    /** Remove já, sem fade (ensinar, serviço desligando). */
     private void removeLoadingNow() {
         verifyingEntry = false;
         cancelLoadingTimers();
@@ -1593,9 +1977,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * External cleanup (pending launch cleared, expired): only takes
-     * the screen down if it was still in the middle of the automation.
-     * In hold/failure it has a life of its own and leaves on its timers.
+     * Limpeza externa (pendência apagada, expirou): só tira a tela se
+     * ela ainda estava no meio da automação. Em hold/falha ela tem
+     * vida própria e sai pelos timers dela.
      */
     private void removeLoadingUnlessHolding() {
         if (loadingShown && loadingState == LOADING_ACTIVE) {
@@ -1604,9 +1988,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Refits the window to the current real screen size. Called when
-     * reusing the screen and on every rotation: without this,
-     * rotating to landscape mid-opening left a piece uncovered.
+     * Reencaixa a janela no tamanho real atual da tela. Chamado ao
+     * reaproveitar a tela e a cada rotação: sem isso, girar para
+     * paisagem no meio da abertura deixava um pedaço descoberto.
      */
     private void resizeLoadingToRealScreen() {
         if (!loadingShown || loadingView == null || loadingLp == null) {
@@ -1641,8 +2025,8 @@ public class GameHubAutoService extends AccessibilityService {
             android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (loadingShown) {
-            // Rotation settles in moments; check now and again shortly
-            // after, once the real size is the new one.
+            // A rotação assenta em instantes; conferir já e de novo
+            // logo depois, quando o tamanho real já é o novo.
             resizeLoadingToRealScreen();
             handler.postDelayed(new Runnable() {
                 @Override public void run() {
@@ -1652,7 +2036,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Turns the window's touch capture on/off, without taking it off screen. */
+    /** Liga/desliga a captura de toque da janela, sem tirá-la da tela. */
     private void setLoadingTouchable(boolean touchable) {
         if (!loadingShown || loadingView == null || loadingLp == null) {
             return;
@@ -1678,7 +2062,7 @@ public class GameHubAutoService extends AccessibilityService {
         if (passThroughCount == 0) setLoadingTouchable(true);
     }
 
-    // ------------------------------------------------------------ diagnostics
+    // ------------------------------------------------------------ diagnóstico
 
     private void diagStart() {
         if (diagStarted) return;
@@ -1694,7 +2078,7 @@ public class GameHubAutoService extends AccessibilityService {
         saveDiagnostic();
     }
 
-    /** Diagnostics line with the time since the tap in M.A.R.K. */
+    /** Linha de diagnóstico com o tempo desde o toque no M.A.R.K. */
     private void diagTimed(String line) {
         long base = attemptStartedAt > 0L ? attemptStartedAt
                 : System.currentTimeMillis();
@@ -1718,7 +2102,7 @@ public class GameHubAutoService extends AccessibilityService {
                 .putString(KEY_DIAG, sb.toString().trim()).apply();
     }
 
-    // ------------------------------------------------------------ end
+    // ------------------------------------------------------------ fim
 
     private void clearAttemptState() {
         verifyingEntry = false;
@@ -1760,8 +2144,8 @@ public class GameHubAutoService extends AccessibilityService {
                     .putString(KEY_OFFER_PKG, pkg)
                     .putLong(KEY_OFFER_AT, System.currentTimeMillis())
                     .apply();
-            // The failure appears on the loading screen itself, with a
-            // "Fechar" (Close) button; the toast only comes in if it did not open.
+            // A falha aparece na própria tela de carregamento, com
+            // botão Fechar; o toast só entra se ela não abriu.
             if (!showLoadingFailed(reason)) {
                 String toastText = reason != null
                         && reason.contains("não estar instalado")
@@ -1773,10 +2157,10 @@ public class GameHubAutoService extends AccessibilityService {
                 Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show();
             }
         } else if (success) {
-            // v18: do not assume success. The calm screen stays and the
-            // verification confirms entry (or taps Play again, or explains
-            // what was missing). The attempt stays alive until the
-            // verification decides.
+            // v18: não presumir sucesso. A tela calma fica e a
+            // verificação confirma a entrada (ou tenta Jogar de novo,
+            // ou explica o que faltou). A tentativa continua viva
+            // até a verificação decidir.
             if (beginEntryVerification()) return;
         }
         clearAttemptState();
@@ -1787,8 +2171,8 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Ends teaching. keep=false (cancel/timeout) restores the path that
-     * existed before, without leaving a partial path saved.
+     * Encerra o ensino. keep=false (cancelar/timeout) restaura o caminho
+     * que existia antes, sem deixar caminho parcial salvo.
      */
     private void finishTeach(boolean reachedPlay, boolean keep) {
         String name = pendingName;
@@ -1815,9 +2199,9 @@ public class GameHubAutoService extends AccessibilityService {
                 .putLong(KEY_TEACH_RESULT_AT, System.currentTimeMillis())
                 .apply();
         if (keep && saved) {
-            // Attach to the teach save the opened-game screen signature
-            // (the user's suggestion): it confirms entry on the next
-            // automatic openings.
+            // Anexar ao save do ensino a assinatura da tela do jogo
+            // aberto (sugestão do usuário): ela confirma a entrada
+            // nas próximas aberturas automáticas.
             startCaptureSignature(name, pendingAppId);
         }
         Toast.makeText(this, saved
@@ -1831,7 +2215,7 @@ public class GameHubAutoService extends AccessibilityService {
         clearAttemptState();
     }
 
-    /** Cancel from the panel: exits without saving and without trapping the overlay. */
+    /** Cancelar pelo painel: sai sem salvar e sem prender o overlay. */
     private void cancelTeach() {
         String name = pendingName;
         removeTeachOverlay();
@@ -1881,7 +2265,7 @@ public class GameHubAutoService extends AccessibilityService {
         editor.apply();
     }
 
-    // ------------------------------------------------------------ learned path
+    // ------------------------------------------------------------ caminho aprendido
 
     private void loadLearnedSteps() {
         learnedSteps.clear();
@@ -1969,7 +2353,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Records a user's tap in teach mode (launcher or GameHub). */
+    /** Grava um toque do usuário no modo ensinar (launcher ou GameHub). */
     private void recordClick(AccessibilityEvent event) {
         if (System.currentTimeMillis() > deadline) {
             finishTeach(false, false);
@@ -1989,7 +2373,7 @@ public class GameHubAutoService extends AccessibilityService {
                 if (label.isEmpty()) label = textOf(source.getText());
                 if (desc.isEmpty()) desc = textOf(source.getContentDescription());
                 source.getBoundsInScreen(bounds);
-                // Climbs to the clickable ancestor: that is what will be tapped later.
+                // Sobe para o ancestral clicável: é ele que será tocado depois.
                 AccessibilityNodeInfo current = source;
                 for (int depth = 0; depth < 6 && current != null; depth++) {
                     if (current.isClickable()) {
@@ -2018,7 +2402,7 @@ public class GameHubAutoService extends AccessibilityService {
                     + "|" + Math.round(x * 20) + "|" + Math.round(y * 20);
             if (signature.equals(lastRecordedSignature)
                     && now - lastRecordedAt < 900L) {
-                return; // same tap repeated by the system
+                return; // mesmo toque repetido pelo sistema
             }
             LearnedStep step = new LearnedStep();
             step.label = label.trim();
@@ -2036,7 +2420,7 @@ public class GameHubAutoService extends AccessibilityService {
             step.rotation = currentRotation();
             step.source = "click";
             recording.add(step);
-            saveLearnedSteps(); // records right away, not only at the end
+            saveLearnedSteps(); // grava na hora, não só no fim
             lastRecordedAt = now;
             lastRecordedSignature = signature;
             diag("Ensinar: toque " + recording.size() + " gravado"
@@ -2054,17 +2438,17 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
 
-    // ------------------------------------------------------------ teaching via overlay
+    // ------------------------------------------------------------ ensinar por overlay
 
     /**
-     * Main teaching: floating panel + transparent layer that captures the
-     * user's tap, records the position right away, removes the layer and
-     * replays the same tap so the launcher/GameHub receives the click. It
-     * does not depend on the screen emitting accessible clicks.
+     * Ensino principal: painel flutuante + camada transparente que
+     * captura o toque do usuário, grava a posição na hora, remove a
+     * camada e reproduz o mesmo toque para o launcher/GameHub receber o
+     * clique. Não depende de a tela emitir cliques acessíveis.
      */
     private void teachTick() {
-        // Right window present (the overlay may be the active window, so
-        // getRootInActiveWindow alone cannot be trusted).
+        // Janela certa presente (o overlay pode ser a janela ativa, então
+        // não dá para confiar só em getRootInActiveWindow).
         AccessibilityNodeInfo root = teachRoot();
         boolean visible = root != null;
         recycle(root);
@@ -2077,14 +2461,14 @@ public class GameHubAutoService extends AccessibilityService {
             }
             updateTeachPanel();
         } else if (teachOverlayShown && !teachReplayingTap) {
-            // Left the right window: hides the panel so it never stays
-            // stuck over another app. On returning, it reappears at the same step.
+            // Saiu da janela certa: esconde o painel para nunca ficar
+            // preso sobre outro app. Ao voltar, reaparece no mesmo passo.
             hideTeachOverlayViews();
             diag("Ensinar: saiu " + where + "; painel escondido.");
         }
     }
 
-    /** Root of the teaching window: launcher (shortcut) or GameHub. */
+    /** Raiz da janela do ensino: launcher (atalho) ou GameHub. */
     private AccessibilityNodeInfo teachRoot() {
         return teachHome ? launcherRoot() : targetRoot();
     }
@@ -2107,9 +2491,9 @@ public class GameHubAutoService extends AccessibilityService {
         if (wm == null) return;
         try {
             if (teachCaptureView == null) buildTeachViews();
-            // Full screen with origin (0,0): the captured rawX/rawY is the
-            // exact screen coordinate the replay gesture uses,
-            // with no status/navigation bar offset.
+            // Tela cheia com origem (0,0): o rawX/rawY capturado é a
+            // coordenada exata da tela que o gesto de repetição usa,
+            // sem deslocamento de barra de status/navegação.
             WindowManager.LayoutParams captureLp =
                     new WindowManager.LayoutParams(
                             WindowManager.LayoutParams.MATCH_PARENT,
@@ -2307,8 +2691,8 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Shortcut teaching: turning the page / opening the drawer is also a
-     * recorded step, so the replay reaches the same shortcut page.
+     * Ensino do atalho: virar a página / abrir a gaveta também é um passo
+     * gravado, para a repetição chegar na mesma página do atalho.
      */
     private void teachSwipeStep(final String kind) {
         if (!teachHome || teachReplayingTap
@@ -2403,7 +2787,7 @@ public class GameHubAutoService extends AccessibilityService {
         teachCaptureArmed = false;
     }
 
-    /** Captures a tap, records it right away and replays it to the screen below. */
+    /** Captura um toque, grava na hora e reproduz para a tela de baixo. */
     private void captureTeachTap(final float rawX, final float rawY) {
         teachPanelOverride = "";
         teachCaptureArmed = false;
@@ -2411,8 +2795,8 @@ public class GameHubAutoService extends AccessibilityService {
         if (teachCaptureView != null) {
             teachCaptureView.setVisibility(View.GONE);
         }
-        // Panel hidden during the replay: the replayed tap
-        // must never hit a panel button.
+        // Painel escondido durante a reprodução: o toque reproduzido
+        // nunca pode bater num botão do painel.
         if (teachPanelView != null) {
             teachPanelView.setVisibility(View.GONE);
         }
@@ -2438,7 +2822,7 @@ public class GameHubAutoService extends AccessibilityService {
         step.source = "overlay";
         recording.add(step);
         lastRecordedAt = now;
-        saveLearnedSteps(); // each step recorded immediately
+        saveLearnedSteps(); // cada passo gravado imediatamente
         diag("Ensinar: toque " + recording.size() + " capturado em ("
                 + Math.round(rawX) + "," + Math.round(rawY) + ") numa tela "
                 + real.x + "x" + real.y
@@ -2466,10 +2850,10 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * After the replayed tap in teaching: advances as soon as the screen
-     * changes or in ~800ms. If nothing changes, the tap opened nothing —
-     * it warns on the panel right away and asks to tap again, instead of
-     * saying it learned a path that does not work.
+     * Depois do toque reproduzido no ensino: avança assim que a tela
+     * mudar ou em ~800ms. Se nada mudar, o toque não abriu nada — avisa
+     * no painel na hora e pede para tocar de novo, em vez de dizer que
+     * aprendeu um caminho que não funciona.
      */
     private void teachAfterReplay() {
         if (!MODE_TEACH.equals(pendingMode) || pendingName.isEmpty()) return;
@@ -2481,8 +2865,8 @@ public class GameHubAutoService extends AccessibilityService {
                 && !signature.equals(teachSignatureBefore);
         int maxPolls = teachHome ? 9 : 4;
         if (!changed && !teachGestureCancelled && teachWaitPolls < maxPolls) {
-            // Window transition / game loading: confirm before
-            // concluding it opened or that the tap did nothing.
+            // Transição de janela / jogo carregando: confirma antes de
+            // concluir que abriu ou que o toque não fez nada.
             teachWaitPolls++;
             handler.postDelayed(new Runnable() {
                 @Override public void run() { teachAfterReplay(); }
@@ -2501,7 +2885,7 @@ public class GameHubAutoService extends AccessibilityService {
             teachPanelView.setVisibility(View.VISIBLE);
         }
         if (!changed) {
-            // Tap/gesture opened nothing: discard it and ask again.
+            // Toque/gesto não abriu nada: descarta e pede de novo.
             LearnedStep removed = recording.isEmpty() ? null
                     : recording.remove(recording.size() - 1);
             if (recording.isEmpty()) {
@@ -2545,8 +2929,8 @@ public class GameHubAutoService extends AccessibilityService {
         LearnedStep last = recording.get(recording.size() - 1);
         if (teachHome || recording.size() == 1
                 || !"tap".equals(last.kind)) {
-            // Shortcut: keeps capturing (folder -> game). GameHub:
-            // second tap is Play. Gesture: next is the tap.
+            // Atalho: continua capturando (pasta -> jogo). GameHub:
+            // segundo toque é o Jogar. Gesto: próximo é o toque.
             if (!teachOverlayShown) showTeachOverlay();
             armTeachCapture();
         } else {
@@ -2557,12 +2941,12 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Root of the GameHub window, even with the overlay on top. */
+    /** Raiz da janela do GameHub, mesmo com o overlay por cima. */
     private AccessibilityNodeInfo targetRoot() {
         return rootForPackages(targetPackages);
     }
 
-    /** Root of the launcher window (home screen). */
+    /** Raiz da janela do launcher (tela inicial). */
     private AccessibilityNodeInfo launcherRoot() {
         try {
             List<android.view.accessibility.AccessibilityWindowInfo> windows =
@@ -2629,7 +3013,7 @@ public class GameHubAutoService extends AccessibilityService {
         return root;
     }
 
-    /** Package of the device's default launcher, if it can be resolved. */
+    /** Pacote do launcher padrão do aparelho, se der para resolver. */
     private String defaultHomePackage() {
         long now = System.currentTimeMillis();
         if (cachedDefaultHomePkg != null
@@ -2640,9 +3024,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Default launcher resolved right now, uncached: switching into
-     * console mode (or out of it) must take effect immediately,
-     * without waiting for the 30s cache to expire.
+     * Launcher padrão resolvido agora, sem cache: a troca para o modo
+     * console (ou a saída dele) precisa valer na hora, sem esperar o
+     * cache de 30s vencer.
      */
     private String defaultHomePackageFresh() {
         String resolved = "";
@@ -2697,7 +3081,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Light signature: visits at most ~300 nodes. */
+    /** Assinatura leve: visita no máximo ~300 nós. */
     private String signatureOfRoot(AccessibilityNodeInfo root) {
         int hash = 0;
         int visited = 0;
@@ -2722,7 +3106,7 @@ public class GameHubAutoService extends AccessibilityService {
         return hash + ":" + visited;
     }
 
-    /** Text/description of the smallest node under the point, if any. */
+    /** Texto/descrição do menor nó sob o ponto, se houver. */
     private String[] labelAtPoint(float x, float y) {
         String[] out = new String[]{"", ""};
         AccessibilityNodeInfo root = teachRoot();
@@ -2776,9 +3160,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Converts the learned point to the current screen: absolute coordinate
-     * if the dimensions are the same; otherwise normalized position with a
-     * rotation transform (teach in landscape, replay in portrait, etc.).
+     * Converte o ponto aprendido para a tela atual: coordenada absoluta
+     * se as dimensões forem as mesmas; senão posição normalizada com
+     * transformação de rotação (ensinar deitado, repetir em pé, etc.).
      */
     private float[] transformStepPoint(LearnedStep step) {
         Point real = realScreenSize();
@@ -2811,7 +3195,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    // ------------------------------------------------------------ automation
+    // ------------------------------------------------------------ automação
 
     private void checkNow() {
         if (checking) return;
@@ -2829,7 +3213,7 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
         if (verifyingEntry) {
-            // Quem manda agora é a entry verification.
+            // Quem manda agora é a verificação de entrada.
             handler.removeCallbacks(loadingHoldPoll);
             handler.postDelayed(loadingHoldPoll, 200L);
             return;
@@ -2837,8 +3221,8 @@ public class GameHubAutoService extends AccessibilityService {
         checking = true;
         try {
             diagStart();
-            // Loading screen during the whole opening, including
-            // after the Play tap (it only leaves on hold/failure).
+            // Tela de carregamento durante toda a abertura, inclusive
+            // depois do toque em Jogar (ela só sai no hold/falha).
             showLoading();
             AccessibilityNodeInfo root = foregroundRoot();
             String fgPkg = "";
@@ -2863,7 +3247,7 @@ public class GameHubAutoService extends AccessibilityService {
                         && !isLauncherPackage(fgPkg)
                         && !fgPkg.equals(getPackageName())
                         && !fgPkg.equals("com.android.systemui")) {
-                    // Left GameHub: game loading, do not interfere.
+                    // Saiu do GameHub: jogo carregando, não interferir.
                     diagTimed("Primeiro plano fora do GameHub ("
                             + fgPkg + "); jogo abrindo/carregando.");
                     finishAuto(true, "");
@@ -2890,8 +3274,8 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Root of the foreground app window, ignoring Stark's own floating
-     * loading screen and the system UI.
+     * Raiz da janela de aplicativo em primeiro plano, ignorando a tela de carregamento
+     * flutuante do próprio Stark e a interface do sistema.
      */
     private AccessibilityNodeInfo foregroundRoot() {
         try {
@@ -2928,23 +3312,23 @@ public class GameHubAutoService extends AccessibilityService {
         return getRootInActiveWindow();
     }
 
-    // ------------------------------------------------ shortcut route
+    // ------------------------------------------------ rota do atalho
 
     /**
-     * Main route: go to the home screen and tap the shortcut GameHub
-     * created for the game. The shortcut opens GameHub (usually on the game
-     * screen) and the chain continues until it taps Play in there (v11).
-     * Short cap (~8s) on the shortcut; if not found, it falls back.
+     * Rota principal: ir à tela inicial e tocar no atalho que o GameHub
+     * criou para o jogo. O atalho abre o GameHub (geralmente na tela do
+     * jogo) e a cadeia continua até tocar em Jogar lá dentro (v11).
+     * Teto curto (~8s) no atalho; se não achar, cai para a reserva.
      */
     private void stepHome(AccessibilityNodeInfo root, String fgPkg) {
         long now = System.currentTimeMillis();
         if (!homeActionSent
                 && getPackageName().equals(defaultHomePackageFresh())) {
-            // Console mode (v17): M.A.R.K is the home screen, so the
-            // GameHub shortcut is not on its grid. Skip the shortcut
-            // route at once — without going to the "home screen" (its
-            // own grid), without looking for/tapping anything on it and
-            // without waiting out the route cap — and open from inside GameHub.
+            // Modo console (v17): o M.A.R.K é a tela inicial, então o
+            // atalho do GameHub não está na grade dele. Pular a rota
+            // do atalho na hora — sem ir para a "tela inicial" (a
+            // própria grade), sem procurar/tocar em nada nela e sem
+            // esperar o teto da rota — e abrir por dentro do GameHub.
             diagTimed("M.A.R.K é a tela inicial (modo console): "
                     + "atalho do GameHub não fica na grade dele.");
             fallbackToGameHub("modo console: sem atalho na grade "
@@ -2977,7 +3361,7 @@ public class GameHubAutoService extends AccessibilityService {
                 && !fgPkg.equals("com.android.systemui")
                 && now - homeTappedAt > 250L) {
             if (targetPackages.contains(fgPkg)) {
-                // Shortcut opened GameHub: continue until tapping Play.
+                // Atalho abriu o GameHub: continuar até tocar em Jogar.
                 enterGameHubChain(fgPkg);
                 scheduleCheck(150L);
             } else {
@@ -3003,9 +3387,9 @@ public class GameHubAutoService extends AccessibilityService {
 
         List<AccessibilityNodeInfo> nodes = collect(root);
         try {
-            // Shortcut already tapped: waits to leave the launcher; if it opened a
-            // folder, looks for the game inside it; if nothing changed, tries
-            // again once and then falls back to the fallback.
+            // Atalho já tocado: espera sair do launcher; se abriu uma
+            // pasta, procura o jogo dentro dela; se nada mudou, tenta
+            // de novo uma vez e depois cai para a reserva.
             if (homeTapped) {
                 long waited = now - homeTappedAt;
                 String signature = signatureOf(nodes);
@@ -3053,15 +3437,15 @@ public class GameHubAutoService extends AccessibilityService {
                 return;
             }
 
-            // Shortcut taught with a page turn/drawer: go straight
-            // through it, without searching page by page.
+            // Atalho ensinado com virada de página/gaveta: ir direto
+            // por ele, sem procurar página por página.
             if (!homeSteps.isEmpty() && !homeLearnedFailed
                     && homeStepsNeedNavigation()
                     && replayHomeStep(nodes, now)) {
                 return;
             }
 
-            // 1) Shortcut by name on the current page (fast).
+            // 1) Atalho pelo nome na página atual (rápido).
             NodeMatch match = findGame(nodes);
             if (match != null) {
                 diagTimed("Achou o atalho \"" + match.label
@@ -3078,7 +3462,7 @@ public class GameHubAutoService extends AccessibilityService {
                 diagTimed("O toque no atalho foi recusado.");
             }
 
-            // 2) Taught shortcut path, if there is one.
+            // 2) Caminho do atalho ensinado, se houver.
             if (!homeSteps.isEmpty() && !homeLearnedFailed
                     && replayHomeStep(nodes, now)) {
                 return;
@@ -3089,7 +3473,7 @@ public class GameHubAutoService extends AccessibilityService {
                 return;
             }
 
-            // 3) Following home-screen pages.
+            // 3) Páginas seguintes da tela inicial.
             String signature = signatureOf(nodes);
             if (!homePageSignature.isEmpty()
                     && signature.equals(homePageSignature)
@@ -3111,7 +3495,7 @@ public class GameHubAutoService extends AccessibilityService {
                 homeSignatureRepeated = true;
             }
 
-            // 4) Launcher drawer/search, if there is a simple path.
+            // 4) Gaveta/busca do launcher, se houver caminho simples.
             if (tryHomeDrawerSearch(root, nodes, now)) return;
 
             fallbackToGameHub("atalho não encontrado na tela inicial");
@@ -3120,7 +3504,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Replays the taught shortcut path (pages/drawer + tap). */
+    /** Repete o caminho do atalho ensinado (páginas/gaveta + toque). */
     private boolean replayHomeStep(List<AccessibilityNodeInfo> nodes,
                                    long now) {
         if (homeLearnedIndex >= homeSteps.size()) {
@@ -3137,8 +3521,8 @@ public class GameHubAutoService extends AccessibilityService {
                 homeLearnedIndex++;
                 homeLastActionAt = now;
                 if (homeLearnedIndex >= homeSteps.size()) {
-                    // Last step was the shortcut tap: waits to leave
-                    // the launcher like a normal tap.
+                    // Último passo era o toque no atalho: espera sair
+                    // do launcher como um toque comum.
                     homeTapped = true;
                     homeTappedAt = homeLearnedTappedAt;
                     homeSignatureBeforeTap = homeLearnedSignatureBefore;
@@ -3198,9 +3582,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * App drawer / launcher search: swipes up once, fills the search
-     * with the name if there is a field and taps a strong result. With
-     * no simple field, gives up fast.
+     * Gaveta de aplicativos / busca do launcher: desliza para cima uma
+     * vez, preenche a busca com o nome se houver campo e toca num
+     * resultado forte. Sem campo simples, desiste rápido.
      */
     private boolean tryHomeDrawerSearch(AccessibilityNodeInfo root,
                                         List<AccessibilityNodeInfo> nodes,
@@ -3303,9 +3687,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * The shortcut opened GameHub (usually on the game screen). The
-     * chain stays armed: look for Play and tap it, instead of ending on
-     * leaving the home screen as v10 did.
+     * O atalho abriu o GameHub (geralmente na tela do jogo). A cadeia
+     * continua armada: procurar Jogar e tocar, em vez de encerrar ao
+     * sair da tela inicial como a v10 fazia.
      */
     private void enterGameHubChain(String pkg) {
         if (chainFromShortcut && route == ROUTE_GAMEHUB) return;
@@ -3318,7 +3702,7 @@ public class GameHubAutoService extends AccessibilityService {
         routeStartedAt = now;
         firstWindowAt = now;
         stableSince = now;
-        initialWaitDone = true; // no waiting for a "stable screen"
+        initialWaitDone = true; // sem espera de "tela estável"
         lastActionAt = 0L;
         clickedGame = false;
         gameClickedAt = 0L;
@@ -3342,7 +3726,7 @@ public class GameHubAutoService extends AccessibilityService {
         chainSignatureBeforePlay = "";
         chainLearnedPlayTried = false;
         chainScreenLogged = false;
-        // Time for GameHub to load and Play to appear.
+        // Tempo para o GameHub carregar e o Jogar aparecer.
         deadline = Math.max(deadline, now + CHAIN_PLAY_WAIT_MS + 7000L);
         loadedUntil = deadline;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -3353,22 +3737,22 @@ public class GameHubAutoService extends AccessibilityService {
         scheduleCheck(150L);
     }
 
-    /** Play step of the learned path inside GameHub, if there is one. */
+    /** Passo Jogar do caminho aprendido dentro do GameHub, se houver. */
     private int learnedPlayStepIndex() {
         for (int i = learnedSteps.size() - 1; i >= 0; i--) {
             LearnedStep step = learnedSteps.get(i);
             if (step.play || isPlayLabel(normalize(step.label))
                     || isPlayLabel(normalize(step.desc))) return i;
         }
-        // Two-tap teaching with no label: the last one is Play.
+        // Ensino em dois toques sem rótulo: o último é o Jogar.
         if (learnedSteps.size() >= 2) return learnedSteps.size() - 1;
         return -1;
     }
 
     /**
-     * Inside GameHub after the shortcut: tap Play as soon as it appears.
-     * If it opens on the library, tap the game and then Play. At most
-     * two taps on Play.
+     * Dentro do GameHub depois do atalho: tocar em Jogar assim que ele
+     * aparecer. Se abrir na biblioteca, tocar no jogo e depois em
+     * Jogar. No máximo dois toques em Jogar.
      */
     private void stepChain(AccessibilityNodeInfo root,
                            List<AccessibilityNodeInfo> nodes, long now) {
@@ -3391,8 +3775,8 @@ public class GameHubAutoService extends AccessibilityService {
                             ? "; instalar/baixar visível" : "") + ".");
         }
 
-        // Already tapped Play: wait for the screen to change; if nothing
-        // changes and the button is still there, a second tap (and only that).
+        // Já tocou em Jogar: esperar a tela trocar; se nada mudar e o
+        // botão continuar lá, um segundo toque (e só).
         if (chainPlayTaps > 0) {
             String signature = signatureOf(nodes);
             long waited = now - chainPlayTappedAt;
@@ -3438,7 +3822,7 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
 
-        // Play visible on the game screen: tap it now.
+        // Jogar visível na tela do jogo: tocar já.
         if (play != null && (clickedGame || game == null || detail)) {
             diagTimed("Achou o botão \"" + play.label
                     + "\" no GameHub e tocou (1/2).");
@@ -3455,7 +3839,7 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
 
-        // Only install/download: game not installed in GameHub.
+        // Só instalar/baixar: jogo não instalado no GameHub.
         long installGraceBase = clickedGame && gameClickedAt > 0L
                 ? gameClickedAt : chainGameHubFirstSeenAt;
         if (play == null && install != null
@@ -3468,7 +3852,7 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
 
-        // Opened on the library: tap the game and then look for Play.
+        // Abriu na biblioteca: tocar no jogo e depois procurar Jogar.
         if (game != null && !clickedGame) {
             if (now - lastActionAt < 400L) {
                 scheduleCheck(200L);
@@ -3488,8 +3872,8 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
 
-        // Fallback: Play step of the learned path, if the button does not
-        // appear by name.
+        // Reserva: passo Jogar do caminho aprendido, se o botão não
+        // aparecer pelo nome.
         if (!chainLearnedPlayTried && elapsed >= 3500L
                 && (clickedGame || detail || game == null)) {
             int index = learnedPlayStepIndex();
@@ -3519,8 +3903,8 @@ public class GameHubAutoService extends AccessibilityService {
             }
         }
 
-        // Search without exaggerating: scroll the game screen or explore the
-        // library (existing tabs/scrolling/search).
+        // Procurar sem exagero: rolar a tela do jogo ou explorar a
+        // biblioteca (abas/rolagem/busca já existentes).
         if (clickedGame || detail) {
             long base = clickedGame && gameClickedAt > 0L
                     ? gameClickedAt : chainGameHubFirstSeenAt;
@@ -3553,7 +3937,7 @@ public class GameHubAutoService extends AccessibilityService {
         scheduleCheck(250L);
     }
 
-    /** Shortcut did not solve it: old fallback, inside GameHub. */
+    /** Atalho não resolveu: reserva antiga, dentro do GameHub. */
     private void fallbackToGameHub(String reason) {
         if (route == ROUTE_GAMEHUB) {
             finishAuto(false, reason);
@@ -3586,7 +3970,7 @@ public class GameHubAutoService extends AccessibilityService {
         learnedFailedAt = 0L;
         learnedRetries = 0;
         learnedTriedLabel = false;
-        // The fallback gets its own time, without inheriting the shortcut clock.
+        // A reserva ganha o tempo dela, sem herdar o relógio do atalho.
         deadline = System.currentTimeMillis() + ACTIVE_TIMEOUT_MS;
         loadedUntil = deadline;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -3613,9 +3997,9 @@ public class GameHubAutoService extends AccessibilityService {
                 return;
             }
 
-            // 1) Learned path, if there is one: fast and capped. If it does not
-            // work within a few seconds, stop and offer to reteach —
-            // never fall back to the slow generic search.
+            // 1) Caminho aprendido, se houver: rápido e com teto. Se não
+            // der certo em poucos segundos, para e oferece reensinar —
+            // nunca cai para a busca genérica demorada.
             if (!learnedSteps.isEmpty() && !learnedDone && !learnedFailed) {
                 if (replayLearnedStep(nodes, now)) return;
                 if (!learnedFailed && !learnedDone) {
@@ -3635,7 +4019,7 @@ public class GameHubAutoService extends AccessibilityService {
                 return;
             }
 
-            // 2) Generic automation.
+            // 2) Automação genérica.
             NodeMatch play = findPlayButton(nodes);
             NodeMatch game = clickedGame ? null : findGame(nodes);
             NodeMatch install = findInstallButton(nodes);
@@ -3705,8 +4089,8 @@ public class GameHubAutoService extends AccessibilityService {
                 return;
             }
 
-            // Nothing else to try on this screen: wait for it to load a bit
-            // more and give up before the total timeout if nothing changes.
+            // Nada mais para tentar nesta tela: espera carregar mais um
+            // pouco e desiste antes do timeout total se nada mudar.
             if (exhaustedSince == 0L) exhaustedSince = now;
             if (now - exhaustedSince > 6000L
                     && now - gameHubRouteStartedAt > 18000L) {
@@ -3721,12 +4105,12 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Waits only for the essentials before acting (v9). With a learned
-     * path: GameHub window in the foreground with some content, cap of
-     * ~1.5s — without requiring a "stable screen" (a loading animation
-     * changes the signature nonstop and stalled v8 for up to 7-12s).
-     * Without a learned path: reasonable content and a moment of
-     * stability, with caps much smaller than v8's.
+     * Espera só o essencial antes de agir (v9). Com caminho aprendido:
+     * janela do GameHub em primeiro plano com algum conteúdo, teto de
+     * ~1,5s — sem exigir "tela estável" (animação de carregamento muda
+     * a assinatura sem parar e travava a v8 por até 7-12s). Sem caminho
+     * aprendido: conteúdo razoável e um instante de estabilidade, com
+     * tetos bem menores que os da v8.
      */
     private boolean waitForStableScreen(List<AccessibilityNodeInfo> nodes,
                                         long now) {
@@ -3781,11 +4165,11 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * One step of the learned path (v9: fast). Taps the exact taught
-     * position, waits for the screen to change OR ~1.1s (whichever comes
-     * first), tries once more if nothing changes and, if it persists, gives
-     * up within a few seconds to offer reteaching — with no long generic
-     * search. Returns true if the attempt ended or an action was fired.
+     * Um passo do caminho aprendido (v9: rápido). Toca na posição exata
+     * ensinada, espera a tela mudar OU ~1,1s (o que vier primeiro),
+     * tenta de novo uma vez se nada mudar e, persistindo, desiste em
+     * poucos segundos para oferecer reensinar — sem busca genérica longa.
+     * Retorna true se a tentativa acabou ou se uma ação foi disparada.
      */
     private boolean replayLearnedStep(List<AccessibilityNodeInfo> nodes,
                                       long now) {
@@ -3797,7 +4181,7 @@ public class GameHubAutoService extends AccessibilityService {
         LearnedStep step = learnedSteps.get(learnedIndex);
         boolean lastStep = learnedIndex >= learnedSteps.size() - 1;
 
-        // Waiting for the screen to change after this step's tap.
+        // Esperando a tela mudar depois do toque deste passo.
         if (learnedAwaitingChange) {
             String signature = signatureOf(nodes);
             boolean changed = !signature.equals(learnedSignatureBefore);
@@ -3807,9 +4191,9 @@ public class GameHubAutoService extends AccessibilityService {
                         + " repetido: a tela mudou em " + waited + "ms.");
                 return advanceLearnedStep(step, now, true);
             }
-            // Last tap (Play): the game screen may take a while to switch
-            // windows; after ~900ms it ends silently instead of
-            // looking for a generic button.
+            // Último toque (Jogar): a tela do jogo pode demorar a trocar
+            // de janela; depois de ~900ms encerra em silêncio em vez de
+            // ficar procurando botão genérico.
             if (lastStep && waited >= 900L) {
                 diagTimed("Último toque aprendido feito; encerrando.");
                 learnedAwaitingChange = false;
@@ -3855,7 +4239,7 @@ public class GameHubAutoService extends AccessibilityService {
                     + step.screenW + "x" + step.screenH + ").");
         }
 
-        // Waits only for the screen to rotate to the teaching orientation (cap ~2s).
+        // Espera só a tela girar para a orientação do ensino (teto ~2s).
         Point real = realScreenSize();
         boolean recordedLandscape = step.screenW > step.screenH;
         boolean currentLandscape = real.x > real.y;
@@ -3871,8 +4255,8 @@ public class GameHubAutoService extends AccessibilityService {
             return false;
         }
 
-        // Between steps: 500-800ms since the previous tap, never the
-        // seconds recorded in v8.
+        // Entre passos: 500-800ms desde o toque anterior, nunca os
+        // segundos gravados na v8.
         if (learnedIndex > 0 && lastActionAt > 0L) {
             long gap = Math.max(500L, Math.min(800L, step.delayMs));
             if (now < lastActionAt + gap) return false;
@@ -3895,7 +4279,7 @@ public class GameHubAutoService extends AccessibilityService {
         return false;
     }
 
-    /** Taps a learned step: exact taught position first. */
+    /** Toca num passo aprendido: posição exata ensinada primeiro. */
     private boolean tapLearnedStep(List<AccessibilityNodeInfo> nodes,
                                    LearnedStep step, boolean retry) {
         float[] point = transformStepPoint(step);
@@ -3944,8 +4328,8 @@ public class GameHubAutoService extends AccessibilityService {
         learnedRetries = 0;
         learnedTriedLabel = false;
         if (learnedIndex >= learnedSteps.size()) {
-            // Learned path finished (it was taught up to Play):
-            // ends silently, without looking for a generic button afterwards.
+            // Caminho aprendido terminou (foi ensinado até Jogar):
+            // encerra em silêncio, sem procurar botão genérico depois.
             learnedDone = true;
             diagTimed("Caminho aprendido repetido até o fim.");
             finishAuto(true, "");
@@ -3956,13 +4340,13 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Exploration when the game is not visible: library tab, vertical/
-     * horizontal scrolling, GameHub search, other tabs.
+     * Exploração quando o jogo não está visível: aba da biblioteca,
+     * rolagem vertical/horizontal, busca do GameHub, outras abas.
      */
     private boolean nextExplorationAction(AccessibilityNodeInfo root,
                                           List<AccessibilityNodeInfo> nodes,
                                           long now) {
-        // Preferred library tab, if it exists and has not been tried yet.
+        // Aba preferida da biblioteca, se existir e ainda não tentada.
         NodeMatch tab = findTab(nodes, true);
         if (tab != null) {
             tabsTried.add(normalize(tab.label));
@@ -3991,7 +4375,7 @@ public class GameHubAutoService extends AccessibilityService {
         NodeMatch otherTab = findTab(nodes, false);
         if (otherTab != null) {
             tabsTried.add(normalize(otherTab.label));
-            // New tab: worth scrolling and searching again in it.
+            // Nova aba: vale rolar e buscar de novo nela.
             verticalScrolls = Math.min(verticalScrolls, 2);
             horizontalScrolls = Math.min(horizontalScrolls, 2);
             if (searchStage >= 3) searchStage = 0;
@@ -4009,7 +4393,7 @@ public class GameHubAutoService extends AccessibilityService {
         return false;
     }
 
-    // ------------------------------------------------------------ search
+    // ------------------------------------------------------------ busca
 
     private boolean trySearch(List<AccessibilityNodeInfo> nodes, long now) {
         if (searchStage == 0) {
@@ -4055,8 +4439,8 @@ public class GameHubAutoService extends AccessibilityService {
             return false;
         }
         if (searchStage == 2) {
-            // Confirms the search (keyboard enter) and then only looks for the
-            // result in the next checks.
+            // Confirma a busca (enter do teclado) e depois só procura o
+            // resultado nas próximas verificações.
             submitSearch(nodes);
             searchStage = 3;
             diag("Confirmou a busca e procurou o resultado.");
@@ -4137,7 +4521,7 @@ public class GameHubAutoService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
-        // Fallback: paste, restoring the user's clipboard afterwards.
+        // Reserva: colar, restaurando o clipboard do usuário depois.
         try {
             ClipboardManager clipboard = (ClipboardManager)
                     getSystemService(CLIPBOARD_SERVICE);
@@ -4181,10 +4565,10 @@ public class GameHubAutoService extends AccessibilityService {
                 }
             }
         }
-        // With no accessible enter, results usually appear while typing.
+        // Sem enter acessível, os resultados costumam aparecer ao digitar.
     }
 
-    // ------------------------------------------------------------ finding nodes
+    // ------------------------------------------------------------ encontrar nós
 
     private static class NodeMatch {
         AccessibilityNodeInfo node;
@@ -4210,7 +4594,7 @@ public class GameHubAutoService extends AccessibilityService {
         return out;
     }
 
-    /** Node text + description + direct children + parent, to match the title. */
+    /** Texto do nó + descrição + filhos diretos + pai, para casar o título. */
     private String combinedLabel(AccessibilityNodeInfo node) {
         StringBuilder sb = new StringBuilder();
         sb.append(textOf(node.getText())).append(' ')
@@ -4251,7 +4635,7 @@ public class GameHubAutoService extends AccessibilityService {
             }
             int score = gameScore(normalized);
             if (score <= 0) continue;
-            // A giant container only counts with an exact/strong match.
+            // Container gigante só vale com casamento exato/forte.
             if (screenArea > 0 && area(node) > screenArea * 7 / 10
                     && score < 90) continue;
             if (best == null || score > best.score
@@ -4265,7 +4649,7 @@ public class GameHubAutoService extends AccessibilityService {
         return best != null && best.score >= 65 ? best : null;
     }
 
-    /** Scores how much a screen text looks like the game name. */
+    /** Pontua o quanto um texto da tela parece ser o nome do jogo. */
     private int gameScore(String text) {
         if (text == null || text.isEmpty() || pendingNormalized.isEmpty()) {
             return 0;
@@ -4404,7 +4788,7 @@ public class GameHubAutoService extends AccessibilityService {
                 || normalized.equals("procurar");
     }
 
-    /** Labels the automation never taps. */
+    /** Rótulos em que a automação nunca toca. */
     private boolean isForbidden(String normalized) {
         if (normalized == null || normalized.isEmpty()) return false;
         String[] bad = {"comprar", "compra", "buy", "purchase", "login",
@@ -4498,7 +4882,13 @@ public class GameHubAutoService extends AccessibilityService {
         return 75;
     }
 
-    private boolean looksLikeDetailScreen(List<AccessibilityNodeInfo> nodes) {
+    private boolean looksLikeDetailScreen(
+            List<AccessibilityNodeInfo> nodes) {
+        return looksLikeDetailScreen(nodes, false);
+    }
+
+    private boolean looksLikeDetailScreen(
+            List<AccessibilityNodeInfo> nodes, boolean visibleOnly) {
         String[] markers = {
                 "detalhes", "details", "sobre", "about", "requisitos",
                 "requirements", "configuracoes do jogo", "game settings",
@@ -4508,6 +4898,7 @@ public class GameHubAutoService extends AccessibilityService {
         int found = 0;
         boolean hasGameName = false;
         for (AccessibilityNodeInfo node : nodes) {
+            if (visibleOnly && !node.isVisibleToUser()) continue;
             String text = normalize(textOf(node.getText()) + " "
                     + textOf(node.getContentDescription()));
             if (!pendingNormalized.isEmpty()
@@ -4524,7 +4915,7 @@ public class GameHubAutoService extends AccessibilityService {
         return found >= 2 || (found >= 1 && hasGameName);
     }
 
-    // ------------------------------------------------------------ tapping/scrolling
+    // ------------------------------------------------------------ tocar/rolar
 
     private boolean scroll(AccessibilityNodeInfo root,
                            List<AccessibilityNodeInfo> nodes,
@@ -4556,7 +4947,7 @@ public class GameHubAutoService extends AccessibilityService {
                 x, bounds.top + bounds.height() * 0.30f, 340L);
     }
 
-    /** Taps the clickable ancestor or, if there is none, the node center. */
+    /** Toca no ancestral clicável ou, se não houver, no centro do nó. */
     private boolean tap(AccessibilityNodeInfo node) {
         AccessibilityNodeInfo current = node;
         for (int depth = 0; depth < 8 && current != null; depth++) {
@@ -4586,9 +4977,9 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * A real tap at the screen coordinate: ~110ms press (custom screens
-     * ignore taps that are too short), single point, with a callback so
-     * diagnostics knows whether the system completed/cancelled it.
+     * Toque de verdade na coordenada da tela: pressão de ~110ms (telas
+     * customizadas ignoram toques curtos demais), ponto único, com
+     * callback para o diagnóstico saber se o sistema completou/cancelou.
      */
     private boolean gestureTap(final float x, final float y,
                                final String tag) {
@@ -4644,14 +5035,13 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Dispatches an automation gesture. With the loading screen open,
-     * the gesture would hit it (it captures touch on purpose, so a
-     * user tap does not land blind on the launcher/GameHub); so the
-     * window becomes NON-touchable only for the instant of the
-     * gesture — it stays on screen, opaque, covering the scramble —
-     * and captures touch again right after the gesture completes or
-     * is cancelled. Without the screen (teaching, for example), it
-     * dispatches directly as before.
+     * Despacha um gesto da automação. Com a tela de carregamento
+     * aberta, o gesto bateria nela (ela captura toque de propósito,
+     * para o toque do usuário não cair cego no launcher/GameHub);
+     * então a janela fica NÃO tocável só no instante do gesto — ela
+     * continua na tela, opaca, cobrindo o corre — e volta a capturar
+     * toque logo depois que o gesto completa/cancela. Sem a tela
+     * (ensino, por exemplo), despacha direto como antes.
      */
     private boolean dispatchGestureCovered(
             final GestureDescription description,
@@ -4669,14 +5059,14 @@ public class GameHubAutoService extends AccessibilityService {
         passThroughCount++;
         final int generation = ++passThroughGeneration;
         setLoadingTouchable(false);
-        // A moment for the system to apply the non-touchable window
-        // before the gesture is dispatched to the screen underneath.
+        // Um instante para o sistema aplicar a janela não tocável
+        // antes de o gesto ser despachado para a tela de baixo.
         handler.postDelayed(new Runnable() {
             @Override public void run() {
                 if (pendingName.isEmpty()
                         && loadingState != LOADING_ACTIVE
                         && loadingState != LOADING_FAILED) {
-                    // Cancelled while the gesture was waiting: do not tap.
+                    // Cancelaram enquanto o gesto esperava: não toca.
                     restorePassThrough();
                     return;
                 }
@@ -4712,8 +5102,8 @@ public class GameHubAutoService extends AccessibilityService {
                 if (!sent) restorePassThrough();
             }
         }, 70L);
-        // Safety net: never leave the window stuck non-touchable
-        // (only acts if no newer gesture is in progress).
+        // Rede de segurança: nunca deixar a janela não tocável presa
+        // (só age se nenhum gesto mais novo estiver em andamento).
         handler.postDelayed(new Runnable() {
             @Override public void run() {
                 if (passThroughCount > 0
@@ -4726,7 +5116,7 @@ public class GameHubAutoService extends AccessibilityService {
         return true;
     }
 
-    // ------------------------------------------------------------ utilities
+    // ------------------------------------------------------------ utilidades
 
     private static String firstNonEmpty(String a, String b) {
         if (a != null && !a.trim().isEmpty()) return a;
@@ -4753,7 +5143,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
-    /** Lowercase, no accents/punctuation/ellipses, single spaces. */
+    /** Minúsculas, sem acentos/pontuação/reticências, espaços simples. */
     static String normalize(String raw) {
         if (raw == null) return "";
         String n = raw.replace("…", " ").replace("...", " ");

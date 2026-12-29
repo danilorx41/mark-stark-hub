@@ -33,7 +33,7 @@ produces an explanation); **PS2/GameCube/Wii have no RetroArch
 fallback** on Android (no reliable ARM core); **32X is RetroArch +
 PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
 
-## Console mode + calm loading screen (v17)
+## Console mode + calm loading screen (v17, rebuilt v18/v19)
 
 - **Console mode (home screen):** round button → *"Modo console (tela
   inicial)"* ("Console mode (home screen)") makes M.A.R.K the home
@@ -63,7 +63,13 @@ PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
   sustained signal, and the opened-game signature saved with the
   teach data), taps Play again if still in GameHub, and otherwise
   explains what was missing with a *"Fechar"* ("Close") button.
-  Long-press or Back cancels.
+  Long-press or Back cancels. **v19** fixes knowing when to leave:
+  nodes under the opaque overlay can be invisible/empty and
+  GameHub's tree can stay behind the game, so entry detection now
+  combines window bounds/title/events, visible nodes only, an
+  in-memory frame probe (no image saved or sent), the teach/manual
+  signature, and a timed exit when no strong contrary signal
+  (visible, dense Play/GameHub UI) remains.
 
 ## Building
 

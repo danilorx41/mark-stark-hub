@@ -94,13 +94,29 @@ Both versions can become a **mini console** — optional, off by default, and al
 - **Coming back from a game** returns to the full-screen grid **without replaying the splash animation**.
 - **Turn it off:** uncheck the same option in the round button — *"✓ Modo console: ligado (desmarcar)"*. That removes M.A.R.K from Windows startup, leaves full screen and returns to a normal window.
 
-### Calm loading screen (Android, v17; rebuilt in v18)
+### Calm loading screen (Android, v17; rebuilt in v18/v19)
 
 While a GameHub game opens automatically, you no longer watch the scramble (home screen → shortcut → GameHub → Play). A **calm full-screen loading screen** covers the whole opening: the black-and-white Superior Iron Man artwork **breathing** slowly, the arc reactor **pulsing**, and *"Abrindo {jogo}…"* ("Opening {game}…") underneath — no frantic spinner. The automation reads and clicks **underneath** it (an opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window; node clicks don't go through touch, and for fallback gestures the window becomes non-touchable only for the instant of the gesture, without leaving the screen). A simple tap only shows the exit hint — **long-press or Back cancels** the opening (the service filters the Back key and only consumes it while this screen is open).
 
 **Fit (v18):** in real use the screen sat badly, with a piece missing at the edge. The window is now the **real screen size** (not `MATCH_PARENT`, which can stop before the navigation bar/cutout), at origin (0,0) with the cutout allowed, and it **refits on every rotation**; the geometry comes from `LoadingLayout` — backdrop with overscan past the edges, whole uncropped artwork, and the art+text group centered with a safe margin in portrait and landscape.
 
-**Knowing it entered (v18):** tapping Play is no longer "success". An entry verification (`GameEntryDetector`) confirms the game actually took over by combining the foreground package, the Play button / GameHub UI still being visible (if they are there, it did **not** enter), a sparse full-screen surface, the signal holding for a few checks, and the **opened-game signature saved with the teach data** (package, orientation, node count, characteristic texts, coverage — captured when teaching finishes and the game takes over, and on every confirmed entry). If it is still in GameHub it taps Play again (up to twice); if it returns to the home screen or cannot confirm in ~30s, it shows what was missing with a *"Fechar"* ("Close") button and offers teaching — never a "don't know if it entered" as the final state. The diagnostic logs the signals and the decision on each check.
+**Knowing when it ends (v19):** tapping Play is not assumed success,
+and the v18 check depended too much on accessibility nodes under the
+opaque overlay — on a real phone they can come back invisible/empty,
+and GameHub's view tree can stay behind the running game, so the
+screen did not know when to leave. v19 combines the foreground
+window (package, bounds, title, active/focused), accessibility
+window events, **visible** nodes only (hidden UI markers do not
+count), an in-memory frame probe compared against a baseline of the
+loading screen itself (**no image is saved or sent**; if the system
+captures the overlay, that signal is discarded), and the
+opened-game signature saved with the teach data, on every confirmed
+entry, and when you dismiss the screen by hand already inside the
+game. Only a strong contrary signal — Play/GameHub UI **visible**
+and dense — holds the screen and retries Play (up to twice); with no
+such signal for a few seconds after Play, it fades out instead of
+hanging. The copyable diagnostic (round button → Settings) logs the
+timeline with raw values and the final decision with its reason.
 
 ## Universal emulator catalog
 

@@ -4,54 +4,68 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Pure "did it enter the game or not?" decision (v18).
+ * Pure "did it enter the game or not?" decision (v19).
  *
- * Android-free: the service builds a Snapshot of the foreground
- * window on each check and this detector classifies it, with
- * readable reasons for the diagnostic. The loading screen only
- * leaves on ENTERED_CONFIRMED — never on "don't know". Signals:
+ * v18 depended too much on accessibility nodes under the opaque
+ * overlay: on the user's Samsung they can come back invisible/empty,
+ * and GameHub's tree can stay behind the game (hidden detail/tab
+ * markers), so "UI gone" and "sparse surface" never matched and the
+ * screen hung. v19 combines:
  *
- * - foreground package (game in another package, GameHub, launcher,
- *   M.A.R.K itself);
- * - Play button and GameHub UI markers still visible (if they are
- *   there, it did NOT enter — that is the GameHub screen);
- * - sparse full-screen surface (a game running inside the GameHub
- *   package becomes almost no accessible nodes);
- * - saved teach signature: how the opened game's screen looked when
- *   the user taught it (package, orientation, node count,
- *   characteristic texts, coverage) — the user's own suggestion;
- * - sustaining: the signal must hold for a few checks, so a
- *   transient window never becomes a false confirmation.
+ * - foreground package/window (bounds, title, active/focused);
+ * - accessibility window events (package/class change after Play);
+ * - STRONG contrary signal: Play/Install visible together with
+ *   GameHub UI, or dense visible UI — only that holds the screen and
+ *   retries Play. Hidden markers do not count;
+ * - empty/invisible nodes with a full-screen window count in favour;
+ * - an in-memory frame (diff vs the loading screen's own baseline,
+ *   motion, darkness), when the system delivers what is underneath;
+ * - the saved teach/manual-confirmation signature;
+ * - time: with no strong contrary signal for a few seconds after
+ *   Play, the screen fades out instead of hanging. Worst case shows
+ *   the game loading, not a stuck screen.
  */
 final class GameEntryDetector {
 
     enum Verdict {
-        /** Entrou: pode tirar a tela de carregamento com fade. */
         ENTERED_CONFIRMED,
-        /** Sinais de jogo, ainda sustentando para confirmar. */
         ENTERING,
-        /** Continua na interface do GameHub (Jogar/biblioteca/detalhe). */
         STILL_GAMEHUB,
-        /** Voltou para a tela inicial ou para o M.A.R.K. */
         BACK_TO_LAUNCHER,
-        /** Sem janela legível agora; esperar mais um pouco. */
         UNKNOWN_WAIT
     }
 
-    /** Foto da janela em primeiro plano numa verificação. */
     static final class Snapshot {
         String pkg = "";
-        boolean targetPkg = false;   // pacote do GameHub/variantes
+        boolean targetPkg = false;
         boolean launcher = false;
-        boolean self = false;        // o próprio M.A.R.K
+        boolean self = false;
         boolean systemUi = false;
         int nodeCount = -1;
+        int visibleNodeCount = -1;
         boolean playVisible = false;
         boolean installVisible = false;
-        boolean gameHubUi = false;   // biblioteca/detalhe/abas do GameHub
+        boolean gameHubUi = false;        // marcadores VISÍVEIS
+        boolean gameHubUiHidden = false;  // marcadores só escondidos
         boolean landscape = false;
-        float coverage = 0f;         // fração da tela que a janela ocupa
+        float coverage = 0f;
         String className = "";
+        String windowTitle = "";
+        String windowBounds = "";
+        boolean windowActive = false;
+        boolean windowFocused = false;
+        boolean titleMatchesGame = false;
+        String windowsSummary = "";
+        // Eventos de janela recentes (serviço de acessibilidade).
+        String eventPkg = "";
+        String eventClass = "";
+        long msSinceWindowEvent = -1L;
+        boolean windowChangedAfterPlay = false;
+        // Quadro em memória (-1 = indisponível/não utilizável).
+        float frameDiff = -1f;    // 0..255 vs linha de base do overlay
+        float frameMotion = -1f;  // 0..255 vs quadro anterior
+        float frameDark = -1f;    // 0..1 fração de pixels escuros
+        boolean frameUsable = false;
         final Set<String> labels = new HashSet<String>();
 
         boolean foreign() {
@@ -63,15 +77,42 @@ final class GameEntryDetector {
             return nodeCount >= 0 && nodeCount <= 6 && !playVisible
                     && !gameHubUi && coverage >= 0.85f;
         }
+
+        /** Nós vazios/invisíveis: típico sob overlay opaco ou jogo. */
+        boolean nodesEmptyOrInvisible() {
+            return nodeCount <= 1
+                    || (visibleNodeCount >= 0 && visibleNodeCount <= 2
+                            && nodeCount > 6);
+        }
+
+        /**
+         * Prova forte de que ainda está na interface do GameHub.
+         * Jogar sozinho (pode ser falso positivo de controle do jogo)
+         * ou marcador escondido NÃO são prova forte.
+         */
+        boolean strongContrary() {
+            if (!targetPkg) return false;
+            boolean dense = nodeCount > 30 || visibleNodeCount > 25;
+            if ((playVisible || installVisible)
+                    && (gameHubUi || dense || visibleNodeCount > 12)) {
+                return true;
+            }
+            return gameHubUi && dense;
+        }
+
+        boolean weakContrary() {
+            return targetPkg && (playVisible || installVisible
+                    || gameHubUi);
+        }
     }
 
-    /** Assinatura da tela do jogo aberto, salva no ensino/confirmação. */
     static final class SavedSignature {
         String pkg = "";
         int nodeCount = -1;
         boolean landscape = false;
         float coverage = 0f;
         String className = "";
+        String windowTitle = "";
         final Set<String> labels = new HashSet<String>();
 
         boolean isEmpty() {
@@ -85,6 +126,7 @@ final class GameEntryDetector {
             sig.landscape = s.landscape;
             sig.coverage = s.coverage;
             sig.className = s.className;
+            sig.windowTitle = s.windowTitle;
             sig.labels.addAll(s.labels);
             return sig;
         }
@@ -102,30 +144,37 @@ final class GameEntryDetector {
         }
     }
 
-    // Sustaining: how many consecutive game-signal checks before
-    // confirming (checks run every ~300-350ms).
-    static final int CONFIRM_POLLS_FOREIGN = 2;  // ~0,6s em outro pacote
-    static final int CONFIRM_POLLS_SURFACE = 3;  // ~0,9s de superfície
-    static final int CONFIRM_POLLS_SAVED = 2;    // assinatura casando
+    static final int CONFIRM_POLLS_STRONG = 2;
+    static final int CONFIRM_POLLS_SOFT = 3;
+    // Saída pragmática: tempo mínimo desde o toque e tempo contínuo
+    // sem sinal contrário forte.
+    static final long PRAGMATIC_MIN_ELAPSED_MS = 9000L;
+    static final long PRAGMATIC_NO_CONTRARY_MS = 6000L;
+    static final long PRAGMATIC_UNREADABLE_ELAPSED_MS = 11000L;
 
     private int enteringStreak = 0;
-    private String streakKind = "";
+    private long noContrarySinceElapsed = -1L;
+    private boolean sawStrongContrary = false;
 
     void reset() {
         enteringStreak = 0;
-        streakKind = "";
+        noContrarySinceElapsed = -1L;
+        sawStrongContrary = false;
     }
 
-    /**
-     * Classifies a snapshot. playTapped/shortcutTapped say the
-     * automation already did its part; without that, "entered" is
-     * not even considered (still in the scramble).
-     */
     Result evaluate(Snapshot s, SavedSignature saved,
                     boolean playTapped, boolean shortcutTapped) {
-        if (s == null || s.pkg == null || s.pkg.isEmpty()
-                || s.systemUi) {
-            return wait("sem janela de aplicativo legível");
+        return evaluate(s, saved, playTapped, shortcutTapped, 0L);
+    }
+
+    Result evaluate(Snapshot s, SavedSignature saved,
+                    boolean playTapped, boolean shortcutTapped,
+                    long elapsedMs) {
+        if (s == null) return wait("sem snapshot");
+        if (!playTapped && !shortcutTapped) {
+            reset();
+            return new Result(Verdict.STILL_GAMEHUB,
+                    "automação ainda não tocou em Jogar/atalho", 0);
         }
         if (s.self) {
             reset();
@@ -137,122 +186,190 @@ final class GameEntryDetector {
             return new Result(Verdict.BACK_TO_LAUNCHER,
                     "voltou para a tela inicial", 0);
         }
-        if (!playTapped && !shortcutTapped) {
-            reset();
-            return new Result(Verdict.STILL_GAMEHUB,
-                    "automação ainda não tocou em Jogar/atalho", 0);
-        }
 
-        // GameHub UI still on screen = did not enter, period.
-        // (True even if the saved signature partly matches: a visible
-        // Play button is stronger counter-evidence.)
-        if (s.targetPkg && (s.playVisible || s.installVisible)) {
-            reset();
+        boolean unreadable = s.pkg == null || s.pkg.isEmpty()
+                || s.systemUi;
+        if (s.strongContrary()) {
+            sawStrongContrary = true;
+            enteringStreak = 0;
+            noContrarySinceElapsed = -1L;
             return new Result(Verdict.STILL_GAMEHUB,
-                    s.playVisible
-                            ? "botão Jogar ainda visível no GameHub"
-                            : "instalar/baixar visível no GameHub", 0);
+                    (s.playVisible ? "Jogar visível"
+                            : s.installVisible ? "Instalar visível"
+                                    : "interface do GameHub visível")
+                            + " com " + s.nodeCount + " nós ("
+                            + s.visibleNodeCount + " visíveis)", 0);
         }
-        if (s.targetPkg && s.gameHubUi && !s.sparseSurface()) {
-            reset();
-            return new Result(Verdict.STILL_GAMEHUB,
-                    "interface do GameHub ainda visível (" + s.nodeCount
-                            + " nós)", 0);
+        if (noContrarySinceElapsed < 0L) {
+            noContrarySinceElapsed = elapsedMs;
         }
+        long noContraryFor = Math.max(0L,
+                elapsedMs - noContrarySinceElapsed);
 
         int score = 0;
         StringBuilder why = new StringBuilder();
-        String kind = "";
-
         if (s.foreign()) {
             score += 60;
-            kind = "foreign";
-            why.append("jogo em outro pacote (").append(s.pkg).append(")");
-            if (s.coverage >= 0.85f) {
-                score += 15;
-                why.append(", tela cheia");
+            why.append("jogo em outro pacote (").append(s.pkg)
+                    .append(")");
+            if (s.coverage >= 0.8f) score += 15;
+            if (s.nodeCount >= 0 && s.nodeCount <= 12) score += 10;
+        } else if (s.targetPkg) {
+            if (s.sparseSurface()) {
+                score += 55;
+                why.append("superfície esparsa do jogo (")
+                        .append(s.nodeCount).append(" nós)");
+            } else if (s.nodesEmptyOrInvisible()
+                    && s.coverage >= 0.8f) {
+                score += 50;
+                why.append("nós vazios/invisíveis sob o overlay com "
+                        + "janela cheia (").append(s.nodeCount)
+                        .append(" nós, ").append(s.visibleNodeCount)
+                        .append(" visíveis)");
+            } else if (!s.weakContrary() && s.coverage >= 0.85f) {
+                score += 40;
+                why.append("interface do GameHub não detectável em "
+                        + "janela cheia (").append(s.nodeCount)
+                        .append(" nós)");
+                if (s.landscape) score += 8;
+            } else if (!s.weakContrary()) {
+                score += 25;
+                why.append("sem Jogar/interface visíveis (")
+                        .append(s.nodeCount).append(" nós, cobertura ")
+                        .append(Math.round(s.coverage * 100))
+                        .append("%)");
             }
-            if (s.nodeCount >= 0 && s.nodeCount <= 12) {
-                score += 10;
-                why.append(", poucos nós (").append(s.nodeCount).append(")");
-            }
-        } else if (s.targetPkg && s.sparseSurface()) {
-            score += 55;
-            kind = "surface";
-            why.append("superfície do jogo dentro do GameHub (")
-                    .append(s.nodeCount).append(" nós, cobertura ")
-                    .append(Math.round(s.coverage * 100)).append("%)");
-            if (s.landscape) {
-                score += 10;
-                why.append(", deitado");
+            if (s.gameHubUiHidden && !s.gameHubUi) {
+                score += 8;
+                why.append("; marcadores do GameHub só escondidos");
             }
         }
-
-        // Saved teach signature: a strong boost when it matches.
-        int savedScore = savedMatchScore(s, saved);
-        if (savedScore > 0) {
-            score += savedScore;
-            if (kind.isEmpty()) kind = "saved";
-            else kind = "saved+" + kind;
+        if (s.windowChangedAfterPlay
+                && (s.targetPkg || s.foreign())) {
+            score += 15;
             if (why.length() > 0) why.append("; ");
-            why.append("assinatura do ensino casou (+")
+            why.append("janela mudou depois do Jogar (")
+                    .append(s.eventPkg).append(")");
+        }
+        if (s.titleMatchesGame) {
+            score += 10;
+            if (why.length() > 0) why.append("; ");
+            why.append("título da janela é o jogo");
+        }
+        if (s.frameUsable) {
+            if (s.frameDiff >= 18f) {
+                score += 25;
+                if (why.length() > 0) why.append("; ");
+                why.append("quadro difere da tela de carregamento ("
+                        + Math.round(s.frameDiff) + ")");
+            }
+            if (s.frameMotion >= 8f) {
+                score += 15;
+                if (why.length() > 0) why.append("; ");
+                why.append("quadro em movimento ("
+                        + Math.round(s.frameMotion) + ")");
+            } else if (s.frameDark >= 0.85f && elapsedMs >= 3000L) {
+                score += 10;
+                if (why.length() > 0) why.append("; ");
+                why.append("quadro escuro de carregamento do jogo");
+            }
+        }
+        int savedScore = savedMatchScore(s, saved);
+        if (savedScore >= 25) {
+            score += savedScore;
+            if (why.length() > 0) why.append("; ");
+            why.append("assinatura salva casou (+")
                     .append(savedScore).append(")");
         }
-
-        if (score < 55) {
-            // Neither clear GameHub nor clear game: wait, don't fake it.
-            enteringStreak = 0;
-            streakKind = "";
-            return wait("sinais fracos (pacote " + s.pkg + ", "
-                    + s.nodeCount + " nós, cobertura "
-                    + Math.round(s.coverage * 100) + "%, pontos "
-                    + score + ")");
+        if (!s.weakContrary() && !unreadable && elapsedMs >= 3500L
+                && s.targetPkg) {
+            score += 12;
+            if (why.length() > 0) why.append("; ");
+            why.append("sem interface há ")
+                    .append(noContraryFor / 1000L).append("s");
         }
 
-        if (!kind.equals(streakKind)) {
-            streakKind = kind;
-            enteringStreak = 1;
-        } else {
+        if (score >= 55) {
             enteringStreak++;
+            int needed = score >= 75
+                    ? CONFIRM_POLLS_STRONG : CONFIRM_POLLS_SOFT;
+            if (enteringStreak >= needed) {
+                return new Result(Verdict.ENTERED_CONFIRMED,
+                        why + " — sustentado por " + enteringStreak
+                                + " verificações", score);
+            }
+            return new Result(Verdict.ENTERING,
+                    why + " — confirmando (" + enteringStreak + "/"
+                            + needed + ")", score);
         }
-        int needed = kind.startsWith("saved")
-                ? CONFIRM_POLLS_SAVED
-                : "foreign".equals(kind)
-                        ? CONFIRM_POLLS_FOREIGN : CONFIRM_POLLS_SURFACE;
-        if (enteringStreak >= needed) {
+        enteringStreak = 0;
+
+        // Saída pragmática: tempo típico de entrada já passou e não
+        // há prova forte de interface. Sair mostrando o jogo (mesmo
+        // carregando) é melhor que pendurar a tela calma.
+        boolean eventPointsToGame = s.targetPkg || s.foreign()
+                || (s.eventPkg != null && !s.eventPkg.isEmpty()
+                        && !s.eventPkg.equals("com.android.systemui"));
+        if (!unreadable && elapsedMs >= PRAGMATIC_MIN_ELAPSED_MS
+                && noContraryFor >= PRAGMATIC_NO_CONTRARY_MS) {
             return new Result(Verdict.ENTERED_CONFIRMED,
-                    why + " — sustentado por " + enteringStreak
-                            + " verificações", score);
+                    "saída por tempo sem sinal contrário forte: "
+                            + (elapsedMs / 1000L)
+                            + "s desde o Jogar, " + (noContraryFor / 1000L)
+                            + "s sem Jogar/interface visíveis (pacote "
+                            + s.pkg + ", " + s.nodeCount + " nós, pontos "
+                            + score + ")", score);
         }
-        return new Result(Verdict.ENTERING,
-                why + " — confirmando (" + enteringStreak + "/"
-                        + needed + ")", score);
+        if (unreadable && eventPointsToGame
+                && elapsedMs >= PRAGMATIC_UNREADABLE_ELAPSED_MS
+                && noContraryFor >= PRAGMATIC_NO_CONTRARY_MS) {
+            return new Result(Verdict.ENTERED_CONFIRMED,
+                    "saída por tempo com janela ilegível sob o overlay: "
+                            + (elapsedMs / 1000L)
+                            + "s desde o Jogar e nenhum sinal contrário "
+                            + "forte (último evento: " + s.eventPkg + ")",
+                    score);
+        }
+        if (unreadable) {
+            return wait("janela ilegível sob o overlay (pacote \""
+                    + s.pkg + "\", último evento " + s.eventPkg + ", "
+                    + (elapsedMs / 1000L) + "s)");
+        }
+        if (s.weakContrary()) {
+            return new Result(Verdict.STILL_GAMEHUB,
+                    "sinal fraco de interface ("
+                            + (s.playVisible ? "Jogar" : "marcadores")
+                            + ", " + s.nodeCount + " nós) — aguardando "
+                            + "sumir ou confirmar", score);
+        }
+        return wait("sinais fracos (pacote " + s.pkg + ", "
+                + s.nodeCount + " nós, cobertura "
+                + Math.round(s.coverage * 100) + "%, pontos " + score
+                + ", " + (elapsedMs / 1000L) + "s)");
     }
 
     private Result wait(String reason) {
         return new Result(Verdict.UNKNOWN_WAIT, reason, 0);
     }
 
-    /**
-     * How well the current screen matches the saved opened-game
-     * signature. A different package zeroes it; orientation, nodes,
-     * window class and characteristic texts add up. Capped so it
-     * never confirms alone a GameHub screen sharing some texts.
-     */
     static int savedMatchScore(Snapshot s, SavedSignature saved) {
         if (s == null || saved == null || saved.isEmpty()) return 0;
         if (!saved.pkg.equals(s.pkg)) return 0;
-        if (s.playVisible || s.installVisible) return 0;
+        if (s.strongContrary()) return 0;
         int score = 20;
         if (saved.landscape == s.landscape) score += 8;
         if (saved.nodeCount >= 0 && s.nodeCount >= 0) {
             int diff = Math.abs(saved.nodeCount - s.nodeCount);
             if (diff <= 3) score += 14;
             else if (diff <= 10) score += 8;
-            else if (saved.nodeCount <= 6 && s.nodeCount <= 6) score += 10;
+            else if (saved.nodeCount <= 6 && s.nodeCount <= 6) {
+                score += 10;
+            }
         }
         if (!saved.className.isEmpty()
                 && saved.className.equals(s.className)) score += 8;
+        if (!saved.windowTitle.isEmpty()
+                && saved.windowTitle.equals(s.windowTitle)) score += 8;
         if (!saved.labels.isEmpty() && !s.labels.isEmpty()) {
             int common = 0;
             for (String label : saved.labels) {
@@ -263,20 +380,30 @@ final class GameEntryDetector {
                         6 + common * 14 / Math.max(1, saved.labels.size()));
             }
         }
-        if (saved.coverage >= 0.85f && s.coverage >= 0.85f) score += 6;
+        if (saved.coverage >= 0.8f && s.coverage >= 0.8f) score += 6;
         return Math.min(score, 55);
     }
 
-    /**
-     * Is this screen worth SAVING as the opened-game signature?
-     * Only when it already looks like a real game (another package
-     * full-screen or a sparse surface), never the GameHub UI.
-     */
+    /** Serve para salvar como assinatura (confirmação automática)? */
     static boolean worthSaving(Snapshot s) {
         if (s == null || s.pkg == null || s.pkg.isEmpty()) return false;
         if (s.self || s.launcher || s.systemUi) return false;
-        if (s.playVisible || s.installVisible || s.gameHubUi) return false;
-        if (s.foreign()) return s.coverage >= 0.7f;
-        return s.targetPkg && s.sparseSurface();
+        if (s.strongContrary()) return false;
+        if (s.foreign()) return s.coverage >= 0.5f;
+        return s.targetPkg && s.coverage >= 0.7f
+                && !s.playVisible && !s.installVisible;
+    }
+
+    /**
+     * O usuário tirou a tela na mão já dentro do jogo: isso é
+     * confirmação manual e vira assinatura para a próxima, desde que
+     * a tela não seja claramente a interface do GameHub.
+     */
+    static boolean worthSavingManual(Snapshot s) {
+        if (s == null || s.pkg == null || s.pkg.isEmpty()) return false;
+        if (s.self || s.launcher || s.systemUi) return false;
+        if (s.strongContrary()) return false;
+        if (s.targetPkg && s.gameHubUi && s.nodeCount > 30) return false;
+        return s.coverage >= 0.5f || s.foreign();
     }
 }

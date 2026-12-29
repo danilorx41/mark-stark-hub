@@ -55,7 +55,7 @@ echo "== aapt2 compile/link =="
   -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 18 --version-name 18.0 \
+  --version-code 19 --version-name 19.0 \
   build/compiled.zip
 
 echo "== classes.dex =="
