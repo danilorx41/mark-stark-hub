@@ -3,11 +3,11 @@
 Desktop version of M.A.R.K — Stark Hub, built with Electron. A single-file
 portable executable: click and it opens, no installation.
 
-- Version 1.1.0 · Electron 33
+- Version 1.2.0 · Electron 33
 
 See the [main README](../README.md) for features, privacy and limitations.
 
-## Universal emulator catalog (v1.1.0)
+## Universal emulator catalog (v1.2.0)
 
 19 systems, driven by one data table in `catalog.js` (shared between the
 main process and the interface): PSP, PS2, **PS3**, PS1, Nintendo 3DS,
@@ -37,6 +37,23 @@ cover art. Filters are built from the systems present in the library.
 Old data keeps working: a hand-written system matching the catalog
 becomes its `systemId`; one that doesn't (e.g. Switch) stays in the grid
 but doesn't join new scans. M.A.R.K provides no ROMs, BIOS or keys.
+
+## Console mode (v1.2.0)
+
+Round button → *"Modo console: desligado (ligar)"* ("Console mode:
+off (turn on)") turns M.A.R.K into a mini console: **full screen** +
+**start with Windows** (registered with the portable executable's
+real path via `PORTABLE_EXECUTABLE_FILE`, never the temporary
+extracted copy; with no trustworthy path it warns instead of
+registering a wrong one). Opening with the mode on starts straight
+in the full-screen grid, and coming back from a game returns to it
+without replaying the splash animation. It is not a locked kiosk:
+**Esc or F11 leaves full screen** (without closing the app or
+turning the mode off; F11 goes back), and **Alt+F4** or round button
+→ *"Fechar o M.A.R.K"* ("Close M.A.R.K") closes the app. Unchecking
+the same option (*"✓ Modo console: ligado (desmarcar)"*) removes
+M.A.R.K from Windows startup, leaves full screen and returns to a
+normal window.
 
 ## Running and building
 

@@ -2,6 +2,7 @@ package com.danilo.starkgamehub;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.role.RoleManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
@@ -23,6 +24,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -81,7 +83,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * M.A.R.K v16 — personal game library, portrait and landscape.
+ * M.A.R.K v17 — personal game library, portrait and landscape.
  * Only the games on screen and a small menu ball in the corner. Installed
  * apps, shortcuts, emulator games (universal catalog in Catalog.java:
  * PSP/PS2/PS1/3DS/NDS/GBA/GBC/GB/SNES/NES/N64/GameCube/Wii/Mega
@@ -90,9 +92,14 @@ import java.util.regex.Pattern;
  * really opens: in the official app, the automatic opening (M.A.R.K's own
  * accessibility service) goes to the home screen and taps the shortcut
  * GameHub created for the game; opening inside GameHub is only the
- * fallback. A normal app (no home-screen mode). Covers downloaded from the
- * internet (Libretro/Steam), with a folder cover only as a fallback. No
- * ads; internet only when downloading covers or searching Steam.
+ * fallback. v17: optional "Modo console (tela inicial)" (Console mode
+ * (home screen)) in the ball — M.A.R.K can become the home screen (the
+ * Home button opens the grid) and the same option turns it off, opening
+ * the system screen to pick another app; in that mode a GameHub game
+ * opens from inside GameHub (its shortcut is not on M.A.R.K's grid),
+ * with an on-screen notice. Covers downloaded from the internet
+ * (Libretro/Steam), with a folder cover only as a fallback. No ads;
+ * internet only when downloading covers or searching Steam for a game.
  */
 public class MainActivity extends Activity {
 
@@ -112,6 +119,8 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 103;
     private static final int REQ_COVER = 104;
     private static final int REQ_BACKGROUND = 105;
+    private static final int REQ_HOME_ROLE = 106;
+    private static final int REQ_HOME_SETTINGS = 107;
 
     private static final String FILTER_ALL = "Todos";
     private static final String FILTER_FAV = "Favoritos";
@@ -203,6 +212,9 @@ public class MainActivity extends Activity {
     private boolean splashPendingOnResume = false;
     private boolean expectExternalReturn = false;
     private boolean activityResumed = false;
+    // Console mode: 0 none, 1 turning on, 2 turning off (to report the
+    // result when coming back from the system screen).
+    private int pendingConsoleAction = 0;
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<AppInfo> installedApps = new ArrayList<AppInfo>();
@@ -253,9 +265,13 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("hub", MODE_PRIVATE);
         loadItems();
         showHub();
-        // Cold start (first time, after closing from recents
-        // or exiting with back): animation always.
-        showSplash();
+        // Cold start from the icon (first time, after closing from
+        // recents or exiting with Back): animation always.
+        // Cold start from the Home button (console mode, dead process
+        // coming back from a game): no animation, straight to the grid.
+        if (!isHomeIntent(getIntent())) {
+            showSplash();
+        }
     }
 
     /**
@@ -268,8 +284,20 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())
-                || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())) {
+            return;
+        }
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            // Home button (console mode), coming back from a game/emulator or
+            // already on the grid: returns to the grid root, WITHOUT the
+            // opening animation. The ball stays in the corner.
+            splashPendingOnResume = false;
+            expectExternalReturn = false;
+            removeSplashNow();
+            goToGridRoot();
+            return;
+        }
+        if (!intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             return;
         }
         if (expectExternalReturn) return;
@@ -280,6 +308,29 @@ public class MainActivity extends Activity {
             // to the foreground, so the animation does not run hidden.
             splashPendingOnResume = true;
         }
+    }
+
+    /** Home-button intent (home screen), not the app icon. */
+    private static boolean isHomeIntent(Intent intent) {
+        return intent != null
+                && Intent.ACTION_MAIN.equals(intent.getAction())
+                && intent.hasCategory(Intent.CATEGORY_HOME);
+    }
+
+    /** Grid root: closes search/filter/internal screens and goes to the top. */
+    private void goToGridRoot() {
+        boolean wasPicker = onPickerScreen;
+        hubQuery = "";
+        if (hubSearchField != null) hubSearchField.setText("");
+        if (hubSearchBar != null) hubSearchBar.setVisibility(View.GONE);
+        hideKeyboard();
+        filter = FILTER_ALL;
+        if (wasPicker || hubGrid == null) {
+            showHub();
+        } else {
+            refreshHubGrid();
+        }
+        if (hubGrid != null) hubGrid.setSelection(0);
     }
 
     /**
@@ -451,12 +502,37 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (splashView != null) {
+            // Back during the opening only skips the animation.
+            onSplashTapped();
+            return;
+        }
         if (onPickerScreen) {
             showHub();
-        } else {
-            // Normal app: back exits the Hub like any other app.
-            super.onBackPressed();
+            return;
         }
+        if (hubSearchBar != null
+                && hubSearchBar.getVisibility() == View.VISIBLE) {
+            // Search open: Back closes the search first.
+            hubQuery = "";
+            if (hubSearchField != null) hubSearchField.setText("");
+            hubSearchBar.setVisibility(View.GONE);
+            hideKeyboard();
+            refreshHubGrid();
+            return;
+        }
+        if (isDefaultHomeApp()) {
+            // Console mode: at the grid root Back does not exit to
+            // anywhere (home-screen behavior). With a filter
+            // active, Back returns to "all games".
+            if (!FILTER_ALL.equals(filter)) {
+                filter = FILTER_ALL;
+                refreshHubGrid();
+            }
+            return;
+        }
+        // Normal app: back exits the Hub like any other app.
+        super.onBackPressed();
     }
 
     /** Rotating the phone does not recreate the screen: it only adjusts columns and keeps the place. */
@@ -936,9 +1012,15 @@ public class MainActivity extends Activity {
      *  shortcut are gone (a GameHub game is added by name and opens via
      *  the home-screen shortcut). */
     private void showBallMenu() {
+        final boolean consoleOn = isDefaultHomeApp();
         final List<String> labels = new ArrayList<String>();
         final List<Integer> actions = new ArrayList<Integer>();
         labels.add("Buscar"); actions.add(0);
+        if (consoleOn) {
+            // Console mode: access to phone/settings/all
+            // apps without leaving the grid (don't lose the rest of the phone).
+            labels.add("Todos os apps"); actions.add(22);
+        }
         labels.add("Mostrar: " + filterLabel()); actions.add(1);
         labels.add("Adicionar jogo do GameHub"); actions.add(20);
         labels.add("Adicionar app"); actions.add(5);
@@ -947,6 +1029,12 @@ public class MainActivity extends Activity {
         labels.add("Emuladores"); actions.add(10);
         labels.add("Abertura automática: " + gameHubAutoStateLabel());
         actions.add(21);
+        // Always visible (on or off): it is the way in AND the way out
+        // of console mode, so nobody gets trapped like in v4.
+        labels.add((consoleOn ? "\u2713 " : "")
+                + "Modo console (tela inicial): "
+                + (consoleOn ? "ligado" : "desligado"));
+        actions.add(23);
         labels.add("Configurações"); actions.add(12);
         new AlertDialog.Builder(this)
                 .setTitle("M.A.R.K · " + items.size()
@@ -964,6 +1052,8 @@ public class MainActivity extends Activity {
                             case 12: showSettingsDialog(); break;
                             case 20: showPcGameMenu(); break;
                             case 21: showGameHubAutoGuide(null); break;
+                            case 22: showAllApps(); break;
+                            case 23: showConsoleModeDialog(); break;
                         }
                     }
                 })
@@ -995,6 +1085,11 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /**
+     * Dynamic filter: only the systems actually in the library appear
+     * (in catalog order), plus All/Favorites/Recents and PC/Apps/
+     * Shortcuts when they exist.
+     */
     private void showFilterDialog() {
         final List<String> values = new ArrayList<String>();
         final List<String> names = new ArrayList<String>();
@@ -1045,9 +1140,13 @@ public class MainActivity extends Activity {
     private void showSettingsDialog() {
         final boolean showNames = prefs.getBoolean("show_names", true);
         final boolean hideEmus = prefs.getBoolean("hide_emulators", false);
+        final boolean consoleOn = isDefaultHomeApp();
         String[] labels = {
                 (showNames ? "\u2713 " : "") + "Mostrar nomes dos jogos",
                 (hideEmus ? "\u2713 " : "") + "Ocultar emuladores da grade",
+                (consoleOn ? "\u2713 " : "")
+                        + "Modo console (tela inicial): "
+                        + (consoleOn ? "ligado" : "desligado"),
                 "Skin do fundo",
                 "Diagnóstico da abertura"
         };
@@ -1063,6 +1162,8 @@ public class MainActivity extends Activity {
                             prefs.edit().putBoolean("hide_emulators", !hideEmus).apply();
                             refreshHubGrid();
                         } else if (which == 2) {
+                            showConsoleModeDialog();
+                        } else if (which == 3) {
                             showSkinDialog();
                         } else {
                             showGameHubDiagnostic();
@@ -1070,6 +1171,194 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    // ------------------------------------------------------------ console mode
+
+    /**
+     * Is M.A.R.K really the default home app right now?
+     * Real detection in the system (HOME role or HOME intent
+     * resolution), never a saved preference — the state shown in the
+     * ball is always the real state.
+     */
+    private boolean isDefaultHomeApp() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                RoleManager roles = (RoleManager)
+                        getSystemService(ROLE_SERVICE);
+                if (roles != null
+                        && roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo info = pm.resolveActivity(home,
+                    PackageManager.MATCH_DEFAULT_ONLY);
+            return info != null && info.activityInfo != null
+                    && getPackageName().equals(info.activityInfo.packageName);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Turn console mode on/off. Short dialog first, explaining what
+     * changes and how to go back; the switch itself is always confirmed
+     * by the user on the system screen (the app never becomes the
+     * default on its own).
+     */
+    private void showConsoleModeDialog() {
+        if (isDefaultHomeApp()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Modo console: ligado")
+                    .setView(dialogMessage("O botão Início está abrindo a "
+                            + "grade de jogos do M.A.R.K.\n\n"
+                            + "Para voltar ao normal, toque em \"Escolher "
+                            + "outra tela inicial\" e escolha o app de "
+                            + "antes (ex.: One UI Home).\n\n"
+                            + "Caminho manual — Samsung: Configurações "
+                            + "\u2192 Apps \u2192 Escolher apps padrão "
+                            + "\u2192 App da tela inicial. Android puro: "
+                            + "Configurações \u2192 Apps \u2192 Apps "
+                            + "padrão \u2192 App da tela inicial."))
+                    .setPositiveButton("Escolher outra tela inicial",
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    pendingConsoleAction = 2;
+                                    openDefaultHomeSettings();
+                                }
+                            })
+                    .setNegativeButton("Continuar no console", null)
+                    .show();
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("Modo console (tela inicial)")
+                    .setView(dialogMessage("Ligando, o botão Início passa "
+                            + "a abrir a grade de jogos do M.A.R.K, como "
+                            + "um mini console.\n"
+                            + "Para voltar, é só abrir a bolinha aqui e "
+                            + "desmarcar esta mesma opção.\n\n"
+                            + "Nesse modo, jogo do GameHub abre por dentro "
+                            + "do GameHub (o atalho dele não fica na grade "
+                            + "do M.A.R.K). Todos os apps continuam na "
+                            + "bolinha, em \"Todos os apps\"."))
+                    .setPositiveButton("Ligar",
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    pendingConsoleAction = 1;
+                                    requestHomeRole();
+                                }
+                            })
+                    .setNegativeButton("Agora não", null)
+                    .show();
+        }
+    }
+
+    /**
+     * Requests the home-screen role through the official flow
+     * (RoleManager ROLE_HOME, Android 10+): the system shows the
+     * confirmation. If the role is unavailable or the request fails,
+     * it falls back to the system's default-apps screen.
+     */
+    private void requestHomeRole() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                RoleManager roles = (RoleManager)
+                        getSystemService(ROLE_SERVICE);
+                if (roles != null
+                        && roles.isRoleAvailable(RoleManager.ROLE_HOME)
+                        && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    startActivityForResult(
+                            roles.createRequestRoleIntent(
+                                    RoleManager.ROLE_HOME),
+                            REQ_HOME_ROLE);
+                    return;
+                }
+            } catch (Exception ignored) {
+                // No role flow on this device: default-apps screen.
+            }
+        }
+        openDefaultHomeSettings();
+    }
+
+    /**
+     * Opens the system screen to pick the home app directly (turning
+     * console mode off, or turning it on without RoleManager), with
+     * graceful fallbacks down to the general Settings.
+     */
+    private void openDefaultHomeSettings() {
+        String[] actions = {
+                Settings.ACTION_HOME_SETTINGS,
+                Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+                Settings.ACTION_SETTINGS
+        };
+        for (String action : actions) {
+            try {
+                startActivityForResult(new Intent(action),
+                        REQ_HOME_SETTINGS);
+                return;
+            } catch (Exception ignored) {
+                // Try the next screen.
+            }
+        }
+        pendingConsoleAction = 0;
+        toast("Abra Configurações \u2192 Apps \u2192 Escolher apps "
+                + "padrão \u2192 App da tela inicial.");
+    }
+
+    /** Back from the system screen: report the real result. */
+    private void onConsoleFlowReturned() {
+        int action = pendingConsoleAction;
+        pendingConsoleAction = 0;
+        if (action == 0) return;
+        boolean on = isDefaultHomeApp();
+        if (action == 1) {
+            toast(on
+                    ? "Modo console ligado, senhor Stark. Botão Início "
+                            + "abre a grade; para voltar, bolinha \u2192 "
+                            + "Modo console."
+                    : "Não virou tela inicial. Para tentar de novo: "
+                            + "bolinha \u2192 Modo console.");
+        } else {
+            toast(on
+                    ? "Ainda está no modo console. Para sair: bolinha "
+                            + "\u2192 Modo console, ou Configurações "
+                            + "\u2192 Apps \u2192 Escolher apps padrão "
+                            + "\u2192 App da tela inicial."
+                    : "Modo console desligado. Tela inicial normal de "
+                            + "volta, senhor Stark.");
+        }
+    }
+
+    /**
+     * All installed apps (phone, settings, everything), with search:
+     * tapping opens the app. This is the access to the rest of the
+     * phone in console mode, besides the grid's Apps filter/search.
+     */
+    private void showAllApps() {
+        showAppChooser("Todos os apps — toque para abrir",
+                new AppChosen() {
+                    @Override
+                    public void onChosen(AppInfo app) {
+                        Intent intent = pm.getLaunchIntentForPackage(app.pkg);
+                        if (intent == null) {
+                            toast("Não consegui abrir " + app.label + ".");
+                            return;
+                        }
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            toast("Não consegui abrir " + app.label + ".");
+                        }
+                    }
+                });
     }
 
     // ------------------------------------------------------------ emulators screen
@@ -1512,7 +1801,12 @@ public class MainActivity extends Activity {
         // GameHub Lite/GameNative open directly, no teaching needed.
         if (Item.TYPE_PC.equals(it.type)
                 && Item.LAUNCHER_OFFICIAL.equals(resolvePcLauncher(it))) {
-            labels.add("Ensinar atalho da tela inicial"); actions.add(13);
+            // In console mode the GameHub shortcut is not on the grid:
+            // teaching happens inside GameHub.
+            labels.add(isDefaultHomeApp()
+                    ? "Ensinar abertura no GameHub"
+                    : "Ensinar atalho da tela inicial");
+            actions.add(13);
         }
         labels.add("Remover do Hub"); actions.add(6);
 
@@ -1577,6 +1871,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Manual system fix: the whole catalog + "not sure". */
     private void showSystemDialog(final Item it, final boolean launchAfter) {
         final List<Catalog.SysDef> defs = Catalog.all();
         final String[] systems = new String[defs.size() + 1];
@@ -1595,7 +1890,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (!systems[which].equals(it.system)) {
-                        it.system = systems[which];
+                            it.system = systems[which];
                             // The chosen emulator was for the old system:
                             // back to automatic for the new system.
                             it.emulatorPkg = "";
@@ -1740,8 +2035,8 @@ public class MainActivity extends Activity {
                 if (hay.contains(h.keyword)) {
                     return new Emu(pkg, label, def.id, h.mode, 40,
                             h.activities);
-        }
-        }
+                }
+            }
         }
         // Generic terms only in the package, so as not to catch just any app.
         String p = pkg.toLowerCase(Locale.ROOT);
@@ -1964,7 +2259,7 @@ public class MainActivity extends Activity {
         }
         if (!MODE_RETROARCH.equals(emu.mode)
                 && !MODE_DOLPHIN.equals(emu.mode)) {
-        attempts.add(buildRomIntent(emu, null, uri));
+            attempts.add(buildRomIntent(emu, null, uri));
         }
         Intent launch = MODE_RETROARCH.equals(emu.mode)
                 || MODE_DOLPHIN.equals(emu.mode)
@@ -2639,7 +2934,7 @@ public class MainActivity extends Activity {
                         final Runnable afterQuestions = new Runnable() {
                             @Override public void run() {
                                 if (!addedItems.isEmpty()) {
-                            offerCoverDownload(null);
+                                    offerCoverDownload(null);
                                 }
                             }
                         };
@@ -2870,7 +3165,7 @@ public class MainActivity extends Activity {
 
     /** Decides a file's system; null = not a known game. */
     private String systemForFile(String fileName, String path, String chosenSystem) {
-        if (isBiosName(fileName)) return null; // BIOS is not a game
+        if (isBiosName(fileName)) return null;
         if (path != null) {
             for (String segment : path.split("/")) {
                 String n = segment.toLowerCase(Locale.ROOT)
@@ -2889,7 +3184,7 @@ public class MainActivity extends Activity {
         }
         if (Item.SYS_PC.equals(chosenSystem)) return null;
         return Catalog.detect(ext, path, chosenSystem);
-            }
+    }
 
     /** Folder (document path) of a scanned item. */
     private String parentPathOfUri(String uri) {
@@ -2898,7 +3193,7 @@ public class MainActivity extends Activity {
         String path = colon >= 0 ? decoded.substring(colon + 1) : decoded;
         int slash = path.lastIndexOf('/');
         return slash >= 0 ? "/" + path.substring(0, slash) : "";
-            }
+    }
 
     /**
      * Ambiguous extension with no folder clue: asks the system once
@@ -2918,9 +3213,9 @@ public class MainActivity extends Activity {
                 if (group == null) {
                     group = new ArrayList<Item>();
                     byFolder.put(folder, group);
-            }
+                }
                 group.add(it);
-        }
+            }
         }
         if (byFolder.isEmpty()) {
             onDone.run();
@@ -2928,7 +3223,7 @@ public class MainActivity extends Activity {
         }
         askAmbiguousFolder(new ArrayList<String>(byFolder.keySet()),
                 byFolder, 0, onDone);
-        }
+    }
 
     private void askAmbiguousFolder(final List<String> folders,
                                     final Map<String, List<Item>> byFolder,
@@ -3217,7 +3512,7 @@ public class MainActivity extends Activity {
 
     /**
      * Downloads covers FROM THE INTERNET for every game without one, in one tap:
-     * PSP/PS2/3DS from Libretro, PC from Steam. A cover in the folder is only a
+     * ROMs from Libretro (every catalog system), PC from Steam. A cover in the folder is only a
      * fallback, tried afterwards — never a requirement. (In v4 the search swept
      * the folders first, with no progress, and online seemed to never arrive.)
      */
@@ -3424,6 +3719,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Libretro cover folder for the system (catalog). */
     private String libretroSystem(String system) {
         Catalog.SysDef def = Catalog.byId(system);
         return def != null ? def.thumbFolder : null;
@@ -3453,6 +3749,7 @@ public class MainActivity extends Activity {
         if (known != null) {
             systems.add(known);
         } else {
+            // Undefined system (ambiguous extension with no clue):
             // Undefined system (.iso with no clue): tries the disc systems.
             systems.add("Sony - PlayStation 2");
             systems.add("Sony - PlayStation Portable");
@@ -4180,12 +4477,27 @@ public class MainActivity extends Activity {
             // the shortcut (v12): old items with the option off too.
             // With no home-screen shortcut, the internal fallback opens inside
             // GameHub.
+            // v17, console mode: M.A.R.K IS the home screen, so the
+            // GameHub shortcut is not on its grid — going to the home
+            // screen would land on its own grid (loop). In this mode
+            // the route is straight from inside GameHub: it arms the
+            // automation without a shortcut, opens GameHub and it looks
+            // for the game and taps Play in there, with an on-screen notice (nothing silent).
+            boolean consoleOn = isDefaultHomeApp();
             if (GameHubAutoService.isRunning()) {
-                it.homeShortcut = true;
+                it.homeShortcut = !consoleOn;
                 expectExternalReturn = true;
                 GameHubAutoService.arm(this, it.name, it.steamAppId,
-                        gameHubOfficialPackage(), false, true);
+                        gameHubOfficialPackage(), false, !consoleOn);
                 markUsed(it);
+                if (consoleOn) {
+                    toast("Modo console: abrindo \"" + it.name
+                            + "\" por dentro do GameHub.");
+                    if (!openPcLauncherApp(Item.LAUNCHER_OFFICIAL)) {
+                        GameHubAutoService.clearPending(this);
+                        toast("Não consegui abrir o GameHub.");
+                    }
+                }
             } else if (isGameHubAutoConfigured()) {
                 // Turned on in settings, but the service is not
                 // running: honest guidance instead of pretending it will open.
@@ -4312,19 +4624,29 @@ public class MainActivity extends Activity {
     private void showGameHubAutoGuide(final Item pendingGame,
                                       final int pendingTeach) {
         if (isGameHubAutoEnabled()) {
+            boolean consoleOn = isDefaultHomeApp();
             new AlertDialog.Builder(this)
                     .setTitle("Abertura automática: ligada")
-                    .setView(dialogMessage("Tocando num jogo do GameHub, o "
-                            + "M.A.R.K vai à tela inicial e toca no atalho "
-                            + "que o GameHub criou para o jogo, para ele "
-                            + "abrir direto. Se não achar o atalho, abre "
-                            + "dentro do GameHub como reserva. Só age nessa "
-                            + "abertura, na tela inicial e no GameHub.\n\n"
-                            + "Se o jogo não tem atalho na tela inicial, "
-                            + "crie um no GameHub em Adicionar à área de "
-                            + "trabalho/Desktop. Se mesmo assim não abrir, "
-                            + "segure o jogo na grade e use \"Ensinar "
-                            + "atalho da tela inicial\"."))
+                    .setView(dialogMessage(consoleOn
+                            ? "No modo console, tocando num jogo do "
+                                    + "GameHub, o M.A.R.K abre o GameHub e "
+                                    + "procura o jogo e o botão Jogar lá "
+                                    + "dentro (o atalho do GameHub não "
+                                    + "fica na grade do M.A.R.K). Se não "
+                                    + "abrir sozinho, segure o jogo na "
+                                    + "grade e use \"Ensinar abertura no "
+                                    + "GameHub\"."
+                            : "Tocando num jogo do GameHub, o "
+                                    + "M.A.R.K vai à tela inicial e toca no atalho "
+                                    + "que o GameHub criou para o jogo, para ele "
+                                    + "abrir direto. Se não achar o atalho, abre "
+                                    + "dentro do GameHub como reserva. Só age nessa "
+                                    + "abertura, na tela inicial e no GameHub.\n\n"
+                                    + "Se o jogo não tem atalho na tela inicial, "
+                                    + "crie um no GameHub em Adicionar à área de "
+                                    + "trabalho/Desktop. Se mesmo assim não abrir, "
+                                    + "segure o jogo na grade e use \"Ensinar "
+                                    + "atalho da tela inicial\"."))
                     .setPositiveButton("Abrir configurações",
                             new DialogInterface.OnClickListener() {
                                 @Override
@@ -4351,10 +4673,16 @@ public class MainActivity extends Activity {
                                 + "automática do M.A.R.K:\n\n"
                                 + "1. Toque em Ativar\n"
                                 + "2. Apps instalados → M.A.R.K → Ativar\n\n"
-                                + "Ela vai à tela inicial e toca no atalho "
-                                + "que o GameHub criou para o jogo. Se o "
-                                + "Android travar: Informações do app → ⋮ → "
-                                + "Permitir configurações restritas."))
+                                + (isDefaultHomeApp()
+                                        ? "No modo console, ela abre o "
+                                                + "GameHub e toca no jogo e "
+                                                + "em Jogar lá dentro. "
+                                        : "Ela vai à tela inicial e toca "
+                                                + "no atalho que o GameHub "
+                                                + "criou para o jogo. ")
+                                + "Se o Android travar: Informações do "
+                                + "app → ⋮ → Permitir configurações "
+                                + "restritas."))
                 .setPositiveButton(configured ? "Abrir configurações" : "Ativar",
                         new DialogInterface.OnClickListener() {
                     @Override
@@ -4370,9 +4698,11 @@ public class MainActivity extends Activity {
                                         pendingGame.name, pendingGame.steamAppId,
                                         gameHubOfficialPackage(), true);
                             } else {
+                                // Console mode: no shortcut route.
                                 GameHubAutoService.arm(MainActivity.this,
                                         pendingGame.name, pendingGame.steamAppId,
-                                        gameHubOfficialPackage(), true, true);
+                                        gameHubOfficialPackage(), true,
+                                        !isDefaultHomeApp());
                             }
                             markUsed(pendingGame);
                         }
@@ -4401,6 +4731,36 @@ public class MainActivity extends Activity {
      * the game shortcut (page turns/drawer are also recorded steps).
      */
     private void startTeachHomeShortcut(final Item it) {
+        if (isDefaultHomeApp()) {
+            // Console mode: there is no GameHub shortcut on the M.A.R.K
+            // grid to teach. Offer teaching inside
+            // GameHub (or turning console mode off and teaching the shortcut).
+            new AlertDialog.Builder(this)
+                    .setTitle(it.name)
+                    .setView(dialogMessage("No modo console, o atalho do "
+                            + "GameHub não fica na grade do M.A.R.K, "
+                            + "então não dá para ensinar o atalho aqui.\n\n"
+                            + "Dá para ensinar a abertura dentro do "
+                            + "GameHub: você toca no jogo e em Jogar uma "
+                            + "vez e eu memorizo."))
+                    .setPositiveButton("Ensinar no GameHub",
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    startTeachGameHub(it);
+                                }
+                            })
+                    .setNeutralButton("Modo console",
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    showConsoleModeDialog();
+                                }
+                            })
+                    .setNegativeButton("Agora não", null)
+                    .show();
+            return;
+        }
         if (!isGameHubAutoEnabled()) {
             showGameHubAutoGuide(it, 2);
             return;
@@ -4446,18 +4806,27 @@ public class MainActivity extends Activity {
         if (offer == null) return;
         final Item it = findPcItem(offer[0], offer[1]);
         if (it == null) return;
+        final boolean consoleOn = isDefaultHomeApp();
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(it.name)
-                .setView(dialogMessage("Não consegui abrir sozinho. "
-                        + "Quer me ensinar uma vez? Você toca no atalho "
-                        + "do jogo na tela inicial e eu memorizo onde ele "
-                        + "fica. Se o jogo não tem atalho, crie um no "
-                        + "GameHub em Adicionar à área de trabalho/Desktop."))
-                .setPositiveButton("Ensinar atalho",
+                .setView(dialogMessage(consoleOn
+                        ? "Não consegui abrir sozinho por dentro do "
+                                + "GameHub (no modo console não há atalho "
+                                + "na grade). Quer me ensinar uma vez? "
+                                + "Você toca no jogo e em Jogar dentro do "
+                                + "GameHub e eu memorizo o caminho."
+                        : "Não consegui abrir sozinho. "
+                                + "Quer me ensinar uma vez? Você toca no atalho "
+                                + "do jogo na tela inicial e eu memorizo onde ele "
+                                + "fica. Se o jogo não tem atalho, crie um no "
+                                + "GameHub em Adicionar à área de trabalho/Desktop."))
+                .setPositiveButton(consoleOn
+                                ? "Ensinar no GameHub" : "Ensinar atalho",
                         new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface d, int w) {
-                                startTeachHomeShortcut(it);
+                                if (consoleOn) startTeachGameHub(it);
+                                else startTeachHomeShortcut(it);
                             }
                         })
                 .setNegativeButton("Agora não", null);
@@ -4638,6 +5007,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_HOME_ROLE
+                || requestCode == REQ_HOME_SETTINGS) {
+            // The role may take a moment to take effect: check right
+            // after and report the real state.
+            mainHandler.postDelayed(new Runnable() {
+                @Override public void run() { onConsoleFlowReturned(); }
+            }, 350L);
+            return;
+        }
         if (requestCode == REQ_PICK_SHORTCUT_ACTIVITY) {
             if (resultCode == RESULT_OK) onShortcutActivityPicked(data);
             return;

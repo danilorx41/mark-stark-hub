@@ -15,5 +15,9 @@ contextBridge.exposeInMainWorld('mark', {
   scanRomFolder: () => ipcRenderer.invoke('rom:scanFolder'),
   commitRoms: (entries, choices) => ipcRenderer.invoke('rom:commit', entries, choices),
   setRomSystem: (id, systemId) => ipcRenderer.invoke('rom:setSystem', id, systemId),
-  fetchCovers: (ids) => ipcRenderer.invoke('cover:fetchLibretro', ids)
+  fetchCovers: (ids) => ipcRenderer.invoke('cover:fetchLibretro', ids),
+  getConsoleState: () => ipcRenderer.invoke('console:get'),
+  setConsoleMode: (enabled) => ipcRenderer.invoke('console:set', enabled),
+  closeApp: () => ipcRenderer.invoke('app:close'),
+  onConsoleState: (cb) => ipcRenderer.on('console:state', (_e, state) => cb(state))
 });

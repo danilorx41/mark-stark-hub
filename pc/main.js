@@ -17,7 +17,9 @@ function dataDir() {
   return app.getPath('userData');
 }
 let DATA_FILE = null;
-let store = { items: [], emulators: [] }; // emulators: [{system, exe}]
+// items: games; emulators: [{systemId, system, exe}] (systemId null = old/custom)
+// settings.consoleMode: console mode (full screen + start with Windows)
+let store = { items: [], emulators: [], settings: { consoleMode: false, consoleExePath: null } };
 
 function loadStore() {
   DATA_FILE = path.join(dataDir(), 'mark-dados.json');
@@ -26,6 +28,11 @@ function loadStore() {
     if (parsed && Array.isArray(parsed.items)) store = parsed;
     if (!Array.isArray(store.emulators)) store.emulators = [];
   } catch (e) { /* first run */ }
+  if (!store.settings || typeof store.settings !== 'object') {
+    store.settings = { consoleMode: false, consoleExePath: null };
+  }
+  store.settings.consoleMode = !!store.settings.consoleMode;
+  if (typeof store.settings.consoleExePath !== 'string') store.settings.consoleExePath = null;
   if (migrateStore()) saveStore();
 }
 /* Data from earlier versions stays valid: a hand-written system
@@ -58,6 +65,145 @@ function saveStore() {
 }
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
+// ---------------------------------------------------------------- console mode
+/* Console mode: full screen + start with Windows, switchable in the
+ * ball. It is NOT a locked kiosk: Esc or F11 leaves full screen (the app
+ * stays open and the mode stays on until unchecked), Alt+F4 closes the
+ * app and unchecking in the ball leaves full screen and removes it from
+ * startup.
+ * The state lives in settings.consoleMode (the same data file as
+ * always), so opening with the mode on goes straight to full screen. */
+let loginOk = false;       // Windows startup confirmed
+let loginWarning = null;   // clear warning when registration failed
+let expectingReturn = false; // game opened by M.A.R.K; on return, full-screen grid
+let lastLaunchAt = 0;
+
+function consoleEnabled() { return !!(store.settings && store.settings.consoleMode); }
+
+/* Real .exe path to register for startup. In the portable build
+ * process.execPath points to the temporary copy extracted by NSIS —
+ * never register that path. The portable electron-builder exposes the
+ * real .exe in PORTABLE_EXECUTABLE_FILE. With no trustworthy path it
+ * returns null and the caller degrades with a warning instead of
+ * registering a wrong path. */
+function realExePath() {
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (portable && fs.existsSync(portable)) return portable;
+  if (app.isPackaged && process.execPath) {
+    const tmp = require('os').tmpdir();
+    const inTmp = process.execPath.toLowerCase().startsWith(tmp.toLowerCase());
+    if (!inTmp && !/electron(\.exe)?$/i.test(path.basename(process.execPath))) {
+      return process.execPath;
+    }
+  }
+  return null;
+}
+
+/* Registers/removes M.A.R.K in Windows startup (HKCU Run, via
+ * app.setLoginItemSettings, fixed name "M.A.R.K" so on/off match).
+ * onlyIfNeeded (app opening): only touches it if the entry vanished or
+ * the .exe moved — it does not undo a "disabled" the person set in Task
+ * Manager. Turning it on in the ball is an explicit action: it
+ * registers and reactivates. */
+function applyLoginItem(enabled, onlyIfNeeded) {
+  if (process.platform !== 'win32') {
+    loginOk = false; loginWarning = null;
+    return { ok: false, unsupported: true };
+  }
+  const exe = realExePath();
+  try {
+    if (enabled) {
+      if (!exe) {
+        loginOk = false;
+        loginWarning = 'Não consegui confirmar o caminho do M.A.R.K.exe, então não ' +
+          'registrei a inicialização com o Windows (para não registrar um caminho ' +
+          'temporário errado). A tela cheia funciona; para ligar junto com o Windows, ' +
+          'deixe o M.A.R.K.exe no lugar definitivo e ligue o modo console de novo.';
+        return { ok: false, warning: loginWarning };
+      }
+      if (onlyIfNeeded && store.settings.consoleExePath === exe &&
+          app.getLoginItemSettings({ path: exe, args: [] }).openAtLogin) {
+        loginOk = true; loginWarning = null;
+        return { ok: true };
+      }
+      app.setLoginItemSettings({
+        openAtLogin: true, enabled: true, name: 'M.A.R.K', path: exe, args: []
+      });
+      if (!app.getLoginItemSettings({ path: exe, args: [] }).openAtLogin) {
+        loginOk = false;
+        loginWarning = 'O Windows não confirmou a inicialização automática. Confira em ' +
+          'Configurações do Windows → Aplicativos → Inicialização se o M.A.R.K está ' +
+          'ativado; a tela cheia funciona mesmo assim.';
+        return { ok: false, warning: loginWarning };
+      }
+      store.settings.consoleExePath = exe;
+      loginOk = true; loginWarning = null;
+      return { ok: true };
+    }
+    const known = store.settings.consoleExePath || exe;
+    const settings = { openAtLogin: false, name: 'M.A.R.K', args: [] };
+    if (known) settings.path = known;
+    app.setLoginItemSettings(settings);
+    if (known && app.getLoginItemSettings({ path: known, args: [] }).openAtLogin) {
+      loginOk = true;
+      loginWarning = 'Saí da tela cheia, mas o Windows não confirmou a remoção da ' +
+        'inicialização. Confira em Configurações do Windows → Aplicativos → Inicialização.';
+      return { ok: false, warning: loginWarning };
+    }
+    store.settings.consoleExePath = null;
+    loginOk = false; loginWarning = null;
+    return { ok: true };
+  } catch (e) {
+    loginOk = false;
+    loginWarning = 'Não consegui mexer na inicialização do Windows: ' +
+      String(e && e.message || e);
+    return { ok: false, warning: loginWarning };
+  }
+}
+
+function consoleState() {
+  return {
+    enabled: consoleEnabled(),
+    fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    loginOk,
+    loginWarning,
+    platform: process.platform,
+    exePath: realExePath()
+  };
+}
+function sendConsoleState() {
+  if (win && !win.isDestroyed()) win.webContents.send('console:state', consoleState());
+}
+
+/* Game closed (or focus came back to M.A.R.K): full-screen grid again,
+ * without replaying the animated opening — the page does not even
+ * reload. */
+function restoreConsoleAfterGame() {
+  expectingReturn = false;
+  if (!consoleEnabled() || !win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  if (!win.isFullScreen()) win.setFullScreen(true);
+  win.focus();
+  sendConsoleState();
+}
+function markExpectingReturn() {
+  if (consoleEnabled()) { expectingReturn = true; lastLaunchAt = Date.now(); }
+}
+/* Trackable process (emulator and directly opened .exe): when it
+ * really ends (>3s, so a launcher that only hands off and closes does
+ * not pull the screen back at once), return to the full-screen grid.
+ * Steam, .lnk/.url shortcuts and .bat open through the shell, with no
+ * trackable process: for those, the return is via window focus (see
+ * createWindow) — and the window stays full-screen behind the game, so
+ * when the game closes the full-screen grid is already there. */
+function trackLaunchedProcess(child) {
+  const startedAt = Date.now();
+  child.on('exit', () => {
+    if (expectingReturn && Date.now() - startedAt > 3000) restoreConsoleAfterGame();
+  });
+}
+
 // ---------------------------------------------------------------- window
 let win = null;
 function createWindow() {
@@ -67,6 +213,7 @@ function createWindow() {
     title: 'M.A.R.K',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
+    fullscreen: consoleEnabled(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -75,10 +222,46 @@ function createWindow() {
   });
   win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  /* Exit is always possible: Esc (one press) or F11 leaves full screen
+   * without closing the app and without turning the mode off; F11
+   * outside full screen goes back to it.
+   * Intercepted in the main process (before-input-event), so it works
+   * even with a menu/modal open on the page. Alt+F4 still closes the app. */
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'Escape' && win.isFullScreen()) {
+      event.preventDefault();
+      expectingReturn = false;
+      win.setFullScreen(false);
+    } else if (input.key === 'F11') {
+      event.preventDefault();
+      if (win.isFullScreen()) expectingReturn = false;
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
+  win.on('enter-full-screen', sendConsoleState);
+  win.on('leave-full-screen', sendConsoleState);
+  /* Return from a shell-opened game (Steam/shortcut): when focus comes
+   * back to M.A.R.K and it is not full-screen, return to the full-screen
+   * grid.
+   * Esc/F11 clears expectingReturn, so leaving by hand is never undone. */
+  win.on('focus', () => {
+    if (expectingReturn && consoleEnabled() && !win.isFullScreen() &&
+        Date.now() - lastLaunchAt > 8000) {
+      restoreConsoleAfterGame();
+    }
+  });
 }
 
 app.whenReady().then(() => {
   loadStore();
+  if (consoleEnabled()) {
+    // .exe moved or entry vanished: fix the registration (without undoing
+    // a manual disable in Task Manager).
+    applyLoginItem(true, true);
+    saveStore();
+  }
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -98,11 +281,39 @@ function emulatorFor(item) {
   if (item.systemId) {
     const bySystem = store.emulators.find(e => e.systemId === item.systemId);
     if (bySystem) return bySystem.exe;
-}
+  }
   if (item.emulatorPath) return item.emulatorPath; // ROM from an earlier version
   const legacy = store.emulators.find(e => !e.systemId && e.system === item.system);
   return legacy ? legacy.exe : null;
 }
+
+// ---------------------------------------------------------------- IPC: console mode
+ipcMain.handle('console:get', () => consoleState());
+
+ipcMain.handle('console:set', (_e, enabled) => {
+  enabled = !!enabled;
+  store.settings.consoleMode = enabled;
+  const login = applyLoginItem(enabled, false);
+  if (!enabled) expectingReturn = false;
+  saveStore();
+  if (win && !win.isDestroyed()) {
+    if (enabled) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.setFullScreen(true);
+      win.focus();
+    } else if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    }
+  }
+  sendConsoleState();
+  return Object.assign(consoleState(), { login });
+});
+
+ipcMain.handle('app:close', () => {
+  if (win && !win.isDestroyed()) win.close();
+  return true;
+});
 
 // ---------------------------------------------------------------- IPC: library
 ipcMain.handle('store:get', () => store);
@@ -167,6 +378,7 @@ ipcMain.handle('item:launch', async (_e, id) => {
   if (!item) return { ok: false, error: 'Jogo não encontrado.' };
   try {
     if (item.type === 'steam') {
+      markExpectingReturn();
       await shell.openExternal('steam://rungameid/' + item.steamAppId);
     } else if (item.type === 'rom') {
       const emulatorPath = emulatorFor(item);
@@ -183,15 +395,31 @@ ipcMain.handle('item:launch', async (_e, id) => {
       if (!fs.existsSync(item.path)) {
         return { ok: false, error: 'Jogo não encontrado: ' + item.path };
       }
+      markExpectingReturn();
       const child = spawn(emulatorPath, detect.launchArgs(emulatorPath, item.path), {
         detached: true, stdio: 'ignore',
         cwd: path.dirname(emulatorPath)
       });
       child.on('error', () => { /* the toast already reported the launch */ });
+      trackLaunchedProcess(child);
+      child.unref();
+    } else if (/\.exe$/i.test(item.path) && fs.existsSync(item.path)) {
+      /* Directly opened .exe (trackable process: when the game closes,
+       * console mode returns to the full-screen grid). If Windows blocks
+       * the direct opening (e.g. it asks for administrator), fall back to
+       * opening through the shell. */
+      markExpectingReturn();
+      const child = spawn(item.path, [], {
+        detached: true, stdio: 'ignore',
+        cwd: path.dirname(item.path)
+      });
+      child.on('error', () => { shell.openPath(item.path); });
+      trackLaunchedProcess(child);
       child.unref();
     } else {
+      markExpectingReturn();
       const err = await shell.openPath(item.path);
-      if (err) return { ok: false, error: err };
+      if (err) { expectingReturn = false; return { ok: false, error: err }; }
     }
     item.lastPlayed = Date.now();
     saveStore();

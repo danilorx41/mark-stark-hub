@@ -24,12 +24,12 @@ let query = '';
 
 /* ---------------- util ---------------- */
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, ms) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3400);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms || 3400);
 }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -109,7 +109,7 @@ function buildFilters() {
   if (store.items.some(i => i.type === 'exe')) filters.push(['exe', 'PC (.exe)']);
   const roms = store.items.filter(i => i.type === 'rom');
   if (roms.length) filters.push(['rom', 'Emuladores']);
-  const present = new Map(); // valor -> {label, order}
+  const present = new Map(); // value -> {label, order}
   for (const item of roms) {
     if (item.systemId && catalogById(item.systemId)) {
       present.set('sys:' + item.systemId, {
@@ -297,9 +297,57 @@ function itemMenu(id, x, y) {
   showMenu(x, y, item.name, entries);
 }
 
-/* ---------------- bolinha ---------------- */
-$('#ball').addEventListener('click', (e) => {
+/* ---------------- console mode ---------------- */
+let consoleState = { enabled: false, fullscreen: false, loginOk: false, loginWarning: null };
+async function refreshConsoleState() {
+  try { consoleState = await window.mark.getConsoleState(); } catch (e) { /* keep */ }
+  return consoleState;
+}
+async function toggleConsoleMode() {
+  const turningOn = !consoleState.enabled;
+  let state;
+  try {
+    state = await window.mark.setConsoleMode(turningOn);
+  } catch (e) {
+    toast('Não consegui ' + (turningOn ? 'ligar' : 'desligar') + ' o modo console.');
+    return;
+  }
+  consoleState = state;
+  if (turningOn) {
+    const loginLine = state.loginOk
+      ? 'Ele abre em tela cheia e junto com o Windows, como um mini console.'
+      : (state.loginWarning
+        ? esc(state.loginWarning)
+        : 'Ele abre em tela cheia, como um mini console. ' +
+          '<span class="muted">(A inicialização junto com o Windows só funciona no Windows.)</span>');
+    modal('Modo console ligado',
+      loginLine + '<br><br>' +
+      '<b>Sair da tela cheia:</b> Esc ou F11 (o app continua aberto).<br>' +
+      '<b>Desligar de vez:</b> bolinha ⚙ → "Modo console" (desmarcar) — sai da tela ' +
+      'cheia e da inicialização do Windows.<br>' +
+      '<b>Fechar o app:</b> Alt+F4 ou bolinha ⚙ → "Fechar o M.A.R.K".',
+      [{ label: 'Entendi', primary: true }]);
+  } else if (state.loginWarning) {
+    modal('Modo console desligado', esc(state.loginWarning),
+      [{ label: 'Entendi', primary: true }]);
+  } else {
+    toast('Modo console desligado: saiu da tela cheia e da inicialização do Windows.', 5200);
+  }
+}
+window.mark.onConsoleState((state) => {
+  const wasFullscreen = consoleState.fullscreen;
+  consoleState = state;
+  if (state.fullscreen) $('#toast').classList.remove('show');
+  // Left full screen by hand (Esc/F11) with the mode still on: remind of the way back.
+  if (wasFullscreen && !state.fullscreen && state.enabled && !$('#splash')) {
+    toast('Saiu da tela cheia. F11 volta · bolinha ⚙ → Modo console desmarca de vez.', 5200);
+  }
+});
+
+/* ---------------- floating ball ---------------- */
+$('#ball').addEventListener('click', async (e) => {
   e.stopPropagation();
+  await refreshConsoleState();
   const r = $('#ball').getBoundingClientRect();
   const filters = buildFilters();
   if (!filters.some(f => f[0] === filter)) filter = 'all';
@@ -324,7 +372,10 @@ $('#ball').addEventListener('click', (e) => {
       if (item) { await refresh(); toast('"' + item.name + '" entrou no Hub, senhor Stark.'); }
     }],
     ['Pasta de ROMs', romFlow],
-    ['Emuladores', emulatorsFlow]
+    ['Emuladores', emulatorsFlow],
+    [consoleState.enabled
+      ? '✓ Modo console: ligado (desmarcar)'
+      : 'Modo console: desligado (ligar)', toggleConsoleMode]
   ];
   if (store.items.some(i => i.type === 'rom' && i.systemId && !i.originalCover)) {
     entries.push(['Buscar capas que faltam', async () => {
@@ -343,6 +394,7 @@ $('#ball').addEventListener('click', (e) => {
     refresh();
     toast('Capas originais restauradas.');
   }]);
+  entries.push(['Fechar o M.A.R.K', () => window.mark.closeApp()]);
   showMenu(r.right - 262, r.top - 430, 'M.A.R.K', entries);
 });
 $('#search').addEventListener('input', (e) => { query = e.target.value; render(); });
@@ -429,7 +481,6 @@ function emulatorsFlow() {
 }
 
 /* ---------------- ROM folder ---------------- */
-
 async function romFlow() {
   toast('Escolha a pasta das ROMs...');
   const scan = await window.mark.scanRomFolder();
@@ -519,6 +570,20 @@ async function romFlow() {
 /* ---------------- startup ---------------- */
 (async () => {
   await refresh();
+  await refreshConsoleState();
+  if (consoleState.enabled) {
+    // After the animated opening: how to exit, briefly. If Windows startup
+    // was not confirmed on this opening, the warning appears in full.
+    setTimeout(() => {
+      if (consoleState.loginWarning) {
+        modal('Modo console', esc(consoleState.loginWarning) + '<br><br>' +
+          '<b>Sair da tela cheia:</b> Esc ou F11. <b>Desligar:</b> bolinha ⚙ → Modo console.',
+          [{ label: 'Entendi', primary: true }]);
+      } else {
+        toast('Modo console: Esc ou F11 sai da tela cheia · bolinha ⚙ desmarca.', 6000);
+      }
+    }, 3400);
+  }
   // Covers still missing (without repeating ones already searched).
   const missing = store.items
     .filter(i => i.type === 'rom' && i.systemId && !i.originalCover && !i.coverChecked)

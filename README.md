@@ -13,8 +13,8 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, v16) — a native Java app with no external libraries. It brings together installed apps, emulator games for **18 systems** (PSP, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
-- 🖥️ **PC / Windows** (`pc/`, v1.1.0) — a portable Electron app. It brings together Steam games, any `.exe`/shortcut and emulator games for **19 systems** — the same 18, plus **PS3** (via RPCS3).
+- 📱 **Android** (`android/`, v17) — a native Java app with no external libraries. It brings together installed apps, emulator games for **18 systems** (PSP, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 🖥️ **PC / Windows** (`pc/`, v1.2.0) — a portable Electron app. It brings together Steam games, any `.exe`/shortcut and emulator games for **19 systems** — the same 18, plus **PS3** (via RPCS3).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -75,6 +75,29 @@ The grid background has hand-drawn dark skins, several of them animated, under *
 - **Favorites, recents, search and filters** (all / favorites / recents / Steam / PC / one filter per system present).
 - **Portable:** a single `.exe`, click and it opens, no installation. Data lives in a folder next to the executable (or in AppData, if it can't write there).
 
+## Console mode (mini console)
+
+Both versions can become a **mini console** — optional, off by default, and always switchable back in the same place: the round button.
+
+### Android (v17) — M.A.R.K as the home screen
+
+- **Turn it on:** round button → *"Modo console (tela inicial): desligado"* ("Console mode (home screen): off"). A short dialog explains what changes, then Android itself asks for confirmation (the official `RoleManager` `ROLE_HOME` flow, with the system's default-apps screen as fallback). Installing or updating M.A.R.K never changes your home screen on its own — the manifest only makes it a *candidate*. The state shown in the round button is detected for real in the system, never a saved preference.
+- **As the home screen:** the **Home button opens the game grid** — back to the grid root, **without replaying the splash animation** — and **Back at the grid root doesn't exit** anywhere (it closes search/filter first), like a real home screen. The grid stays just games + the round button.
+- **The rest of the phone stays reachable:** in console mode the round button gains *"Todos os apps"* ("All apps") — every installed app (phone, settings, everything) with search; tap to open.
+- **GameHub games open from inside GameHub:** the game's home-screen shortcut isn't on M.A.R.K's grid, so in console mode the automatic opening skips the shortcut route, opens GameHub and finds the game and taps Play in there, with an on-screen notice explaining it (nothing silent). Teaching likewise becomes *"Ensinar abertura no GameHub"* ("Teach opening in GameHub").
+- **Turn it off / back to your normal launcher:** the same option in the round button — *"✓ Modo console (tela inicial): ligado"* — is always visible while the mode is on. It opens the system screen to pick another home app (e.g. One UI Home). The dialog also gives the manual path — Samsung: *Settings → Apps → Choose default apps → Home app*; stock Android: *Settings → Apps → Default apps → Home app*.
+
+### PC (v1.2.0) — full screen + start with Windows
+
+- **Turn it on:** round button → *"Modo console: desligado (ligar)"* ("Console mode: off (turn on)"). M.A.R.K goes **full screen** and registers itself to **start with Windows** (using the portable executable's real path, `PORTABLE_EXECUTABLE_FILE` — never the temporary extracted copy; if no trustworthy path exists, it warns instead of registering a wrong one). Opening M.A.R.K with the mode on starts straight in the full-screen grid.
+- **Not a locked kiosk:** **Esc or F11 leaves full screen** without closing the app and without turning the mode off (F11 goes back to full screen). **Alt+F4** — or round button → *"Fechar o M.A.R.K"* ("Close M.A.R.K") — closes the app.
+- **Coming back from a game** returns to the full-screen grid **without replaying the splash animation**.
+- **Turn it off:** uncheck the same option in the round button — *"✓ Modo console: ligado (desmarcar)"*. That removes M.A.R.K from Windows startup, leaves full screen and returns to a normal window.
+
+### Calm loading screen (Android, v17)
+
+While a GameHub game opens automatically, you no longer watch the scramble (home screen → shortcut → GameHub → Play). A **calm full-screen loading screen** covers the whole opening: the black-and-white Superior Iron Man artwork **breathing** slowly, the arc reactor **pulsing**, and *"Abrindo {jogo}…"* ("Opening {game}…") underneath — no frantic spinner. The automation reads and clicks **underneath** it (an opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window; node clicks don't go through touch, and for fallback gestures the window becomes non-touchable only for the instant of the gesture, without leaving the screen). When the game takes over, the screen **fades out**; if the opening fails or takes too long, it shows a short message with a *"Fechar"* ("Close") button instead of trapping you. A simple tap only shows the exit hint — **long-press or Back cancels** the opening (the service filters the Back key and only consumes it while this screen is open).
+
 ## Universal emulator catalog
 
 Both versions are driven by a **data-driven catalog** (`Catalog.java` on Android, `catalog.js` + `detect.js` on PC): a new system is one entry — name, file extensions, folder names that identify it, known emulators (and how to launch a game in each), the RetroArch core and the Libretro cover folder — with no code scattered across the app. M.A.R.K provides no ROMs, BIOS, keys or sources; it only organizes and opens files you already have, in emulators you installed.
@@ -88,7 +111,7 @@ Both versions are driven by a **data-driven catalog** (`Catalog.java` on Android
 
 BIOS/firmware files (`*bios*`, `scph*.bin`, `dc_boot.bin`, `prod.keys`…), companion tracks (the `.bin` next to a same-named `.cue`, `(Track NN)` files) and `bios/` folders never enter the grid.
 
-### Android — 18 systems (v16)
+### Android — 18 systems (v17)
 
 | System | Dedicated emulators recognized | RetroArch core (fallback) |
 |---|---|---|
@@ -111,7 +134,7 @@ BIOS/firmware files (`*bios*`, `scph*.bin`, `dc_boot.bin`, `prod.keys`…), comp
 
 Launching prefers the system's **dedicated emulator** if installed (each with its own launch mode: `bootPath` for AetherSX2/NetherSX2, `GamePath` for Azahar/Citra, `AutoStartFile` for Dolphin, the EX Plus Alpha family extra, PPSSPP's args…), then **RetroArch with the right core** (the `ROM` + `LIBRETRO` intent), then a message saying what to install. Unknown emulators are also recognized by name/package heuristics, and there is a **manual emulator** option (any app) for future emulators. If the RetroArch core isn't downloaded yet, M.A.R.K warns with the exact core name instead of leaving you on a black screen.
 
-### PC — 19 systems (v1.1.0)
+### PC — 19 systems (v1.2.0)
 
 The same 18, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.iso`). The catalog suggests an emulator per system — PPSSPP, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG (N64), Snes9x, Mesen (NES), mGBA, Dolphin (GameCube/Wii), BlastEm (Mega Drive), ares (32X/Master System/Saturn), Flycast — but **you** choose the actual `.exe` once per system (or on a game's first launch). The game is passed as a plain argument, with only known, reliable flags: Dolphin gets `-b -e <file>`; RPCS3 gets the game folder/`EBOOT.BIN`/`.iso` as a plain argument. Old data keeps working: a hand-written system name that matches the catalog becomes its `systemId`; one that doesn't (e.g. Switch) stays in the grid launching through its registered emulator, but doesn't join new scans.
 
@@ -126,7 +149,7 @@ The same 18, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.is
 
 ### Android
 
-- **Native Java, no external libraries.** Permissions: `QUERY_ALL_PACKAGES` (to list the device's apps — the list is only read on the device), `INTERNET` and `ACCESS_NETWORK_STATE` (only to download cover art and search for games on Steam, when you ask). ROM folders come in through the system picker, with no broad storage permission. It is not a home screen (launcher) — it's a regular app.
+- **Native Java, no external libraries.** Permissions: `QUERY_ALL_PACKAGES` (to list the device's apps — the list is only read on the device), `INTERNET` and `ACCESS_NETWORK_STATE` (only to download cover art and search for games on Steam, when you ask). ROM folders come in through the system picker, with no broad storage permission. By default it's a regular app; it only becomes the home screen (launcher) if you turn on console mode (below) and confirm on the system screen.
 - **GameHub automatic launching** uses its own **accessibility service** (*"Abertura automática do M.A.R.K"* — "M.A.R.K automatic launching"), which you enable once in Android settings. It **only acts during the launch you requested** and **only on the home screen and in GameHub**: it goes to the home screen, taps the game's shortcut, waits for the Play button to appear in GameHub and taps it. It never taps purchases, logins, ads or settings, doesn't read other apps and doesn't send anything off the phone. If something fails, a **local diagnostic** (round button → *"Configurações"* (Settings) → *"Diagnóstico da abertura"* (Launch diagnostic)) shows where the launch stopped, with the timing of each step, so you can copy it and send it to whoever is helping you.
 - **Local data:** library, favorites, downloaded cover art, taught shortcuts and skins stay in the app's storage. Nothing leaves the device except the cover art/Steam searches you trigger.
 

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.danilo.starkgamehub"
-    android:versionCode="16"
-    android:versionName="16.0">
+    android:versionCode="17"
+    android:versionName="17.0">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -40,10 +40,18 @@
         android:allowBackup="true"
         android:supportsRtl="true">
 
-        <!-- Free orientation (portrait and landscape). Regular app: v4 could
-             be the home screen (HOME) and that trapped the user, who
-             could not uncheck it; v5 removes HOME on purpose, so Android
-             returns by itself to the previous home screen on update. -->
+        <!-- Free orientation (portrait and landscape). v17: optional
+             "Modo console (tela inicial)" (Console mode (home screen)).
+             The HOME+DEFAULT filter only makes M.A.R.K a candidate home
+             screen: installing/updating does NOT change anyone's home
+             screen — it only becomes the default if the user turns it
+             on in the ball and confirms on the system screen
+             (RoleManager). The same option in the ball turns it off,
+             opening the system screen to pick another app (in v4 the
+             user got trapped with no such exit; that is why it always
+             stays visible in the ball while the mode is on).
+             singleTask: the Home button brings this single task to the
+             front (onNewIntent HOME), without duplicating the grid. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -54,6 +62,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

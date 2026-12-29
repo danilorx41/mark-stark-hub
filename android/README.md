@@ -2,13 +2,13 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · version 16.0 (versionCode 16)
+- Package: `com.danilo.starkgamehub` · version 17.0 (versionCode 17)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
 launching works, privacy and limitations.
 
-## Universal emulator catalog (v16)
+## Universal emulator catalog (v17)
 
 18 systems, driven by one data table in `Catalog.java`: PSP, PS2, PS1,
 Nintendo 3DS, Nintendo DS, Game Boy Advance, Game Boy Color, Game Boy,
@@ -33,6 +33,30 @@ produces an explanation); **PS2/GameCube/Wii have no RetroArch
 fallback** on Android (no reliable ARM core); **32X is RetroArch +
 PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
 
+## Console mode + calm loading screen (v17)
+
+- **Console mode (home screen):** round button → *"Modo console (tela
+  inicial)"* ("Console mode (home screen)") makes M.A.R.K the home
+  screen — Home opens the grid (no splash replay), Back at the grid
+  root doesn't exit, and the round button gains *"Todos os apps"*
+  ("All apps") for the rest of the phone. Turning it on goes through
+  Android's own confirmation (`RoleManager` `ROLE_HOME`, default-apps
+  screen as fallback); installing/updating never changes the home
+  screen by itself, and the state shown is detected for real in the
+  system. Unchecking the same option (always visible while on) opens
+  the system screen to pick another home app; the dialog also gives
+  the manual Samsung/stock-Android path. In console mode, GameHub
+  games open from inside GameHub (with an on-screen notice), since
+  their shortcut isn't on M.A.R.K's grid.
+- **Calm loading screen:** during the automatic GameHub opening, an
+  opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window covers the
+  whole route — black-and-white artwork breathing, reactor pulsing,
+  *"Abrindo {jogo}…"* ("Opening {game}…") — while the automation
+  clicks underneath (fallback gestures make the window non-touchable
+  only for the gesture's instant). It fades out when the game takes
+  over; failure/slowness shows a message + *"Fechar"* ("Close");
+  long-press or Back cancels.
+
 ## Building
 
 JDK 17 + Android SDK (`build-tools 34.0.0`, `platform android-34`) and **your
@@ -50,7 +74,8 @@ export MARK_KS_PASS='your-password'
 
 - `src/com/danilo/starkgamehub/MainActivity.java` — grid, library, menus, launching
 - `src/com/danilo/starkgamehub/Catalog.java` — universal system/emulator catalog and detection
-- `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub
+- `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode)
+- `src/com/danilo/starkgamehub/LoadingView.java` — calm loading screen over the automatic GameHub opening
 - `src/com/danilo/starkgamehub/SplashView.java` — animated diagonal-doors splash screen
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item

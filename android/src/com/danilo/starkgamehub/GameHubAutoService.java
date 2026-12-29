@@ -1,12 +1,15 @@
 package com.danilo.starkgamehub;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -20,6 +23,7 @@ import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
@@ -56,8 +60,22 @@ import java.util.Set;
  * game starts. If the shortcut is not found, the fallback is to open
  * GameHub, replay the learned path or look for the game by name and tap
  * Play. In teach mode, it records the user's taps on the home-screen
- * shortcut or inside GameHub. It does not read other apps and does not
- * send anything off the phone; paths and diagnostics stay on the device.
+ * shortcut or inside GameHub. v17: if M.A.R.K itself is the home
+ * screen (console mode), the shortcut route is skipped at once —
+ * going to the home screen would land on M.A.R.K's grid — and the
+ * opening goes straight from inside GameHub, with no loop and without
+ * tapping its own grid.
+ * During the whole automatic opening, a calm loading screen
+ * (LoadingView, a full-screen TYPE_ACCESSIBILITY_OVERLAY window, no
+ * new permission) covers the scramble: the automation reads the nodes
+ * underneath it (getWindows ignores the overlay window) and clicks via
+ * ACTION_CLICK; for fallback gestures the window becomes non-touchable
+ * only for the instant of the gesture, without leaving the screen. It
+ * fades out when the game takes over the screen; failure/slowness
+ * shows a message and a "Fechar" (Close) button; a long-press or Back
+ * cancels.
+ * It does not read other apps and does not send
+ * anything off the phone; paths and diagnostics stay on the device.
  */
 public class GameHubAutoService extends AccessibilityService {
 
@@ -158,10 +176,45 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean chainLearnedPlayTried = false;
     private boolean chainScreenLogged = false;
 
-    // Floating badge "Opening ..." during the automatic opening.
-    private TextView badgeView = null;
-    private boolean badgeShown = false;
-    private String badgeText = "";
+    // Calm loading screen over the automatic opening (v17).
+    private static final int LOADING_NONE = 0;
+    private static final int LOADING_ACTIVE = 1;
+    private static final int LOADING_HOLD = 2;   // success: waits for the game
+    private static final int LOADING_FAILED = 3;
+    private static final int LOADING_DISMISSING = 4;
+    private static final long LOADING_SOFT_TIMEOUT_MS = 32000L;
+    private static final long LOADING_WATCHDOG_MS = 60000L;
+    private static final long LOADING_HOLD_MAX_MS = 10000L;
+    private static final long LOADING_FAILED_DISMISS_MS = 9000L;
+    private LoadingView loadingView = null;
+    private WindowManager.LayoutParams loadingLp = null;
+    private Bitmap loadingArt = null;
+    private boolean loadingShown = false;
+    private int loadingState = LOADING_NONE;
+    private String loadingForName = "";
+    private boolean loadingSoftFailed = false;
+    private boolean loadingPassThroughLogged = false;
+    private int passThroughCount = 0;
+    private int passThroughGeneration = 0;
+    private long loadingHoldUntil = 0L;
+    private long loadingSparseSince = 0L;
+    private long loadingLauncherSince = 0L;
+    private final Runnable loadingSoftTimeout = new Runnable() {
+        @Override public void run() { onLoadingSoftTimeout(); }
+    };
+    private final Runnable loadingWatchdog = new Runnable() {
+        @Override public void run() {
+            diagTimed("Tela de carregamento removida pelo teto de "
+                    + "segurança (" + (LOADING_WATCHDOG_MS / 1000) + "s).");
+            hideLoading(400L);
+        }
+    };
+    private final Runnable loadingHoldPoll = new Runnable() {
+        @Override public void run() { pollLoadingHold(); }
+    };
+    private final Runnable loadingFailedDismiss = new Runnable() {
+        @Override public void run() { hideLoading(500L); }
+    };
     private long deadline = 0L;
     private long loadedUntil = 0L;
     private boolean checking = false;
@@ -327,7 +380,7 @@ public class GameHubAutoService extends AccessibilityService {
         if (svc != null) {
             svc.handler.post(new Runnable() {
                 @Override public void run() {
-                    svc.removeBadge();
+                    svc.removeLoadingUnlessHolding();
                     svc.loadPending();
                 }
             });
@@ -441,6 +494,20 @@ public class GameHubAutoService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        // Back cancels the loading screen: request the key
+        // filter (also declared in the XML). Outside the loading
+        // screen, onKeyEvent consumes nothing.
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info != null && (info.flags
+                    & AccessibilityServiceInfo
+                            .FLAG_REQUEST_FILTER_KEY_EVENTS) == 0) {
+                info.flags |= AccessibilityServiceInfo
+                        .FLAG_REQUEST_FILTER_KEY_EVENTS;
+                setServiceInfo(info);
+            }
+        } catch (Exception ignored) {
+        }
         running = true;
         instance = this;
         loadPending();
@@ -463,7 +530,7 @@ public class GameHubAutoService extends AccessibilityService {
                 else openTargetApp();
             } else if (useHomeShortcut) {
                 // Shortcut route: checkNow goes to the home screen.
-                showBadge(badgeForRoute());
+                showLoading();
             } else {
                 openTargetApp();
             }
@@ -558,13 +625,29 @@ public class GameHubAutoService extends AccessibilityService {
     public void onInterrupt() {
     }
 
+    /**
+     * Back during the loading screen cancels the opening (the overlay
+     * window is not focusable, so the key comes through here).
+     * With no loading screen, no key is consumed.
+     */
+    @Override
+    public boolean onKeyEvent(KeyEvent event) {
+        if (loadingShown && loadingState != LOADING_DISMISSING
+                && event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                && event.getAction() == KeyEvent.ACTION_DOWN) {
+            cancelLoadingByUser();
+            return true;
+        }
+        return false;
+    }
+
     @Override
     public boolean onUnbind(Intent intent) {
         running = false;
         if (instance == this) instance = null;
         handler.removeCallbacks(checker);
         removeTeachOverlay();
-        removeBadge();
+        removeLoadingNow();
         return super.onUnbind(intent);
     }
 
@@ -574,7 +657,7 @@ public class GameHubAutoService extends AccessibilityService {
         if (instance == this) instance = null;
         handler.removeCallbacks(checker);
         removeTeachOverlay();
-        removeBadge();
+        removeLoadingNow();
         super.onDestroy();
     }
 
@@ -608,7 +691,10 @@ public class GameHubAutoService extends AccessibilityService {
             targetPackageOrder.clear();
             deadline = 0L;
             loadedUntil = 0L;
-            removeBadge();
+            // If the attempt ended in success/failure, the loading
+            // screen has a life of its own (hold/message); it only leaves
+            // here if it was still in the middle of the automation.
+            removeLoadingUnlessHolding();
             return;
         }
         if (!name.equals(pendingName) || !mode.equals(pendingMode)
@@ -634,17 +720,19 @@ public class GameHubAutoService extends AccessibilityService {
             resetAttempt();
             loadLearnedSteps();
             loadHomeSteps();
-            if (MODE_TEACH.equals(pendingMode) && teachHome) {
-                removeBadge();
-                goHomeForTeach();
+            if (MODE_TEACH.equals(pendingMode)) {
+                // Teaching needs to see and tap the real screen.
+                removeLoadingNow();
+                if (teachHome) goHomeForTeach();
             }
             if (MODE_AUTO.equals(pendingMode)) {
                 diagStart();
                 diagTimed("Rota: " + (route == ROUTE_HOME
                         ? "atalho da tela inicial"
-                        : "dentro do GameHub (atalho desligado)")
+                        : "dentro do GameHub (modo console ou atalho "
+                                + "desligado)")
                         + ". Pacote do GameHub: " + pkg + ".");
-                showBadge(badgeForRoute());
+                showLoading();
             }
         }
     }
@@ -748,24 +836,21 @@ public class GameHubAutoService extends AccessibilityService {
         if (targetPackages.add(pkg)) targetPackageOrder.add(pkg);
     }
 
-    /** Short, discreet badge, without explaining the route. */
-    private String badgeForRoute() {
-        return "Abrindo " + shortGameName() + "…";
-    }
-
-    private String shortGameName() {
-        String name = pendingName == null ? "" : pendingName.trim();
-        if (name.length() <= 18) return name;
-        String[] words = name.split("\\s+");
-        if (words.length >= 2) {
-            String two = words[0] + " " + words[1];
-            if (two.length() <= 22) return two;
-        }
-        return name.substring(0, 18).trim();
-    }
-
     /** Goes to the home screen to teach the shortcut. */
     private void goHomeForTeach() {
+        if (getPackageName().equals(defaultHomePackageFresh())) {
+            // Console mode: the "home screen" is M.A.R.K's grid and the
+            // GameHub shortcut is not on it. Do not teach here (the
+            // recorded tap would be on its own grid); Main offers
+            // teaching inside GameHub.
+            diagStart();
+            diagTimed("Ensino do atalho cancelado: M.A.R.K é a tela "
+                    + "inicial (modo console).");
+            Toast.makeText(this, "No modo console, ensine a abertura "
+                    + "dentro do GameHub.", Toast.LENGTH_LONG).show();
+            finishTeach(false, false);
+            return;
+        }
         diagStart();
         diagTimed("Ensino do atalho: indo para a tela inicial.");
         boolean ok = false;
@@ -802,60 +887,374 @@ public class GameHubAutoService extends AccessibilityService {
                 Toast.LENGTH_LONG).show();
     }
 
-    // ------------------------------------------------------------ floating badge
+    // ------------------------------------------------- loading screen
 
     /**
-     * Small, temporary badge ("Opening X…") so the user can see the
-     * automation is acting, without explaining the route. No tap capture.
+     * Calm loading screen over the WHOLE automatic opening
+     * (shortcut -> GameHub -> Play, and the inside-GameHub route in
+     * console mode), replacing the small badge of earlier versions.
+     *
+     * How the automation sees and clicks underneath: the window is
+     * TYPE_ACCESSIBILITY_OVERLAY (the service could already create
+     * one, as with the badge and the teach panel — no new permission),
+     * full-screen and opaque, but NOT focusable. Reading nodes does
+     * not depend on the window being visible: foregroundRoot()/
+     * getWindows() ignore the overlay window and read the
+     * launcher/GameHub normally, and the main click is ACTION_CLICK
+     * on the node, which does not go through touch. Only fallback
+     * gestures (dispatchGesture) would hit the overlay; for those,
+     * dispatchGestureCovered() makes the window non-touchable only
+     * for the instant of the gesture — it stays on screen, opaque,
+     * without exposing the scramble — and captures touch again right
+     * after (a user tap never lands blind on the launcher/GameHub).
      */
-    private void showBadge(String text) {
-        if (text == null || text.isEmpty()) return;
-        badgeText = text;
+    private boolean showLoading() {
+        if (!MODE_AUTO.equals(pendingMode) || pendingName.isEmpty()) {
+            return loadingShown;
+        }
+        if (loadingShown) {
+            if (loadingState == LOADING_HOLD
+                    || loadingState == LOADING_FAILED
+                    || loadingState == LOADING_DISMISSING
+                    || !pendingName.equals(loadingForName)) {
+                // New attempt over the previous screen.
+                cancelLoadingTimers();
+                loadingView.animate().cancel();
+                loadingView.setAlpha(1f);
+                loadingForName = pendingName;
+                loadingSoftFailed = false;
+                loadingPassThroughLogged = false;
+                loadingView.setGameName(pendingName);
+                loadingState = LOADING_ACTIVE;
+                setLoadingTouchable(true);
+                startLoadingTimers();
+                diagTimed("Tela de carregamento reaproveitada para \""
+                        + pendingName + "\".");
+            }
+            return true;
+        }
         WindowManager wm = windowManager();
-        if (wm == null) return;
+        if (wm == null) return false;
         try {
-            if (badgeView == null) {
-                badgeView = new TextView(this);
-                badgeView.setTextColor(Color.WHITE);
-                badgeView.setTextSize(12f);
-                badgeView.setPadding(dp(10), dp(5), dp(10), dp(5));
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.argb(205, 24, 25, 30));
-                bg.setCornerRadius(dp(12));
-                badgeView.setBackground(bg);
+            if (loadingView == null) {
+                loadingView = new LoadingView(this, decodeLoadingArt(),
+                        new LoadingView.Listener() {
+                            @Override public void onCancelRequested() {
+                                cancelLoadingByUser();
+                            }
+                            @Override public void onCloseRequested() {
+                                cancelLoadingByUser();
+                            }
+                        });
             }
-            badgeView.setText(text);
-            if (!badgeShown) {
-                WindowManager.LayoutParams lp =
-                        new WindowManager.LayoutParams(
-                                WindowManager.LayoutParams.WRAP_CONTENT,
-                                WindowManager.LayoutParams.WRAP_CONTENT,
-                                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                                PixelFormat.TRANSLUCENT);
-                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                lp.y = dp(10);
-                wm.addView(badgeView, lp);
-                badgeShown = true;
-            }
-        } catch (Exception ignored) {
-            badgeShown = false;
+            loadingView.setGameName(pendingName);
+            loadingLp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            loadingLp.gravity = Gravity.TOP | Gravity.START;
+            loadingLp.x = 0;
+            loadingLp.y = 0;
+            loadingView.setAlpha(0f);
+            wm.addView(loadingView, loadingLp);
+            loadingShown = true;
+            loadingState = LOADING_ACTIVE;
+            loadingForName = pendingName;
+            loadingSoftFailed = false;
+            loadingPassThroughLogged = false;
+            passThroughCount = 0;
+            loadingView.animate().alpha(1f).setDuration(280L).start();
+            startLoadingTimers();
+            diagTimed("Tela de carregamento aberta sobre a abertura "
+                    + "automática.");
+            return true;
+        } catch (Exception e) {
+            loadingShown = false;
+            loadingState = LOADING_NONE;
+            diagTimed("Não conseguiu abrir a tela de carregamento ("
+                    + e.getClass().getSimpleName()
+                    + "); abertura segue sem ela.");
+            return false;
         }
     }
 
-    private void removeBadge() {
-        if (!badgeShown) return;
-        badgeShown = false;
-        badgeText = "";
-        WindowManager wm = windowManager();
-        if (wm == null || badgeView == null) return;
+    private Bitmap decodeLoadingArt() {
+        if (loadingArt != null && !loadingArt.isRecycled()) {
+            return loadingArt;
+        }
+        int artId = getResources().getIdentifier(
+                "splash_art", "drawable", getPackageName());
+        if (artId == 0) return null;
         try {
-            if (badgeView.getParent() != null) wm.removeView(badgeView);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeResource(getResources(), artId, bounds);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (bounds.outWidth / (opts.inSampleSize * 2) >= 900) {
+                opts.inSampleSize *= 2;
+            }
+            loadingArt = BitmapFactory.decodeResource(
+                    getResources(), artId, opts);
+        } catch (Exception ignored) {
+            loadingArt = null;
+        }
+        return loadingArt;
+    }
+
+    private void startLoadingTimers() {
+        handler.removeCallbacks(loadingSoftTimeout);
+        handler.removeCallbacks(loadingWatchdog);
+        handler.postDelayed(loadingSoftTimeout, LOADING_SOFT_TIMEOUT_MS);
+        handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
+    }
+
+    private void cancelLoadingTimers() {
+        handler.removeCallbacks(loadingSoftTimeout);
+        handler.removeCallbacks(loadingWatchdog);
+        handler.removeCallbacks(loadingHoldPoll);
+        handler.removeCallbacks(loadingFailedDismiss);
+    }
+
+    /** Took too long: message + "Fechar" (Close), without trapping anyone. */
+    private void onLoadingSoftTimeout() {
+        if (!loadingShown || loadingState != LOADING_ACTIVE) return;
+        loadingState = LOADING_FAILED;
+        loadingSoftFailed = true;
+        loadingView.setFailed("Está demorando…",
+                "Segure a tela ou toque em Fechar para cancelar.");
+        diagTimed("Tela de carregamento: passou de "
+                + (LOADING_SOFT_TIMEOUT_MS / 1000)
+                + "s; mostrando mensagem com Fechar (a automação "
+                + "continua por baixo até o teto dela).");
+    }
+
+    /**
+     * Success: hold the screen until the game takes over (another app's
+     * window, or the game surface inside GameHub itself), with a cap
+     * of ~10s, then leave with a fade. If the person returns to
+     * M.A.R.K/the launcher, it leaves too.
+     */
+    private void beginLoadingHold() {
+        if (!loadingShown) return;
+        cancelLoadingTimers();
+        loadingState = LOADING_HOLD;
+        loadingSoftFailed = false;
+        // If it had already become the slowness message, restore the calm look.
+        if (loadingView != null && loadingView.isFailed()) {
+            loadingView.setGameName(loadingForName);
+        }
+        loadingHoldUntil = System.currentTimeMillis()
+                + LOADING_HOLD_MAX_MS;
+        loadingSparseSince = 0L;
+        loadingLauncherSince = 0L;
+        handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
+        handler.postDelayed(loadingHoldPoll, 300L);
+        diagTimed("Tela de carregamento segurando até o jogo assumir "
+                + "a tela (teto de " + (LOADING_HOLD_MAX_MS / 1000)
+                + "s).");
+    }
+
+    private void pollLoadingHold() {
+        if (!loadingShown || loadingState != LOADING_HOLD) return;
+        long now = System.currentTimeMillis();
+        if (now >= loadingHoldUntil) {
+            diagTimed("Tela de carregamento saiu pelo teto depois do "
+                    + "sucesso; o que estiver por baixo assume.");
+            hideLoading(600L);
+            return;
+        }
+        AccessibilityNodeInfo root = foregroundRoot();
+        String fgPkg = "";
+        int visited = -1;
+        if (root != null) {
+            CharSequence cs = root.getPackageName();
+            fgPkg = cs != null ? cs.toString() : "";
+            String sig = signatureOfRoot(root);
+            int colon = sig.lastIndexOf(':');
+            if (colon >= 0) {
+                try {
+                    visited = Integer.parseInt(sig.substring(colon + 1));
+                } catch (Exception ignored) {
+                }
+            }
+            recycle(root);
+        }
+        if (fgPkg.equals(getPackageName())) {
+            diagTimed("Voltou ao M.A.R.K; tela de carregamento saiu.");
+            hideLoading(400L);
+            return;
+        }
+        boolean foreign = !fgPkg.isEmpty()
+                && !targetPackages.contains(fgPkg)
+                && !isLauncherPackage(fgPkg)
+                && !fgPkg.equals("com.android.systemui");
+        if (foreign) {
+            diagTimed("Jogo assumiu a tela (" + fgPkg
+                    + "); tela de carregamento saindo com fade.");
+            handler.postDelayed(new Runnable() {
+                @Override public void run() { hideLoading(500L); }
+            }, 250L);
+            return;
+        }
+        if (isLauncherPackage(fgPkg)) {
+            if (loadingLauncherSince == 0L) loadingLauncherSince = now;
+            if (now - loadingLauncherSince >= 1500L) {
+                diagTimed("Tela inicial em primeiro plano depois do "
+                        + "sucesso; tela de carregamento saiu.");
+                hideLoading(400L);
+                return;
+            }
+        } else {
+            loadingLauncherSince = 0L;
+        }
+        // The game may open inside GameHub's own package: then the
+        // window becomes a surface with almost no accessible nodes.
+        if (targetPackages.contains(fgPkg) && visited >= 0
+                && visited <= 4) {
+            if (loadingSparseSince == 0L) loadingSparseSince = now;
+            if (now - loadingSparseSince >= 700L) {
+                diagTimed("Janela do GameHub virou superfície do jogo "
+                        + "(" + visited + " nós); tela de carregamento "
+                        + "saindo com fade.");
+                hideLoading(500L);
+                return;
+            }
+        } else {
+            loadingSparseSince = 0L;
+        }
+        handler.postDelayed(loadingHoldPoll, 350L);
+    }
+
+    /**
+     * Failure: short message + "Fechar" (Close) button on the screen
+     * itself (it goes away on its own in ~9s). Returns false if the
+     * screen is not open, so the caller shows the fallback toast.
+     */
+    private boolean showLoadingFailed(String reason) {
+        if (!loadingShown && !showLoading()) return false;
+        cancelLoadingTimers();
+        loadingState = LOADING_FAILED;
+        loadingSoftFailed = false;
+        String title;
+        String sub = "Volte ao M.A.R.K para ensinar.";
+        if (reason != null && reason.contains("não estar instalado")) {
+            title = "Jogo não instalado no GameHub.";
+            sub = "";
+        } else if (reason != null && reason.contains("tempo esgotado")) {
+            title = "Demorou demais e eu parei.";
+        } else if (chainFromShortcut) {
+            title = "Não achei o botão Jogar.";
+        } else {
+            title = "Não abriu sozinho.";
+        }
+        loadingView.setFailed(title, sub);
+        handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
+        handler.postDelayed(loadingFailedDismiss,
+                LOADING_FAILED_DISMISS_MS);
+        diagTimed("Tela de carregamento mostrando a falha: " + title);
+        return true;
+    }
+
+    /** Long-press or Back: cancels the pending automation and leaves. */
+    private void cancelLoadingByUser() {
+        if (!loadingShown || loadingState == LOADING_DISMISSING) return;
+        boolean wasPending = !pendingName.isEmpty()
+                && MODE_AUTO.equals(pendingMode);
+        diagTimed("Tela de carregamento cancelada pelo usuário"
+                + (wasPending
+                        ? "; automação pendente cancelada (um toque já "
+                                + "feito não tem volta)."
+                        : "."));
+        hideLoading(250L);
+        if (wasPending) {
+            Toast.makeText(this, "Abertura cancelada.",
+                    Toast.LENGTH_SHORT).show();
+            clearAttemptState();
+        }
+    }
+
+    /** Fade out and remove the window. */
+    private void hideLoading(long fadeMs) {
+        if (!loadingShown || loadingState == LOADING_DISMISSING) return;
+        loadingState = LOADING_DISMISSING;
+        cancelLoadingTimers();
+        final LoadingView view = loadingView;
+        if (view == null) {
+            removeLoadingNow();
+            return;
+        }
+        view.animate().cancel();
+        view.animate().alpha(0f).setDuration(fadeMs)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (loadingView == view
+                                && loadingState == LOADING_DISMISSING) {
+                            removeLoadingNow();
+                        }
+                    }
+                }).start();
+    }
+
+    /** Remove right away, no fade (teaching, service turning off). */
+    private void removeLoadingNow() {
+        cancelLoadingTimers();
+        loadingShown = false;
+        loadingState = LOADING_NONE;
+        loadingForName = "";
+        loadingSoftFailed = false;
+        passThroughCount = 0;
+        WindowManager wm = windowManager();
+        if (wm == null || loadingView == null) return;
+        try {
+            loadingView.stopAnimating();
+            loadingView.animate().cancel();
+            if (loadingView.getParent() != null) {
+                wm.removeView(loadingView);
+            }
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * External cleanup (pending launch cleared, expired): only takes
+     * the screen down if it was still in the middle of the automation.
+     * In hold/failure it has a life of its own and leaves on its timers.
+     */
+    private void removeLoadingUnlessHolding() {
+        if (loadingShown && loadingState == LOADING_ACTIVE) {
+            hideLoading(250L);
+        }
+    }
+
+    /** Turns the window's touch capture on/off, without taking it off screen. */
+    private void setLoadingTouchable(boolean touchable) {
+        if (!loadingShown || loadingView == null || loadingLp == null) {
+            return;
+        }
+        int flags = loadingLp.flags;
+        if (touchable) {
+            flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        } else {
+            flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        }
+        if (flags == loadingLp.flags) return;
+        loadingLp.flags = flags;
+        WindowManager wm = windowManager();
+        if (wm == null) return;
+        try {
+            wm.updateViewLayout(loadingView, loadingLp);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void restorePassThrough() {
+        if (passThroughCount > 0) passThroughCount--;
+        if (passThroughCount == 0) setLoadingTouchable(true);
     }
 
     // ------------------------------------------------------------ diagnostics
@@ -901,7 +1300,6 @@ public class GameHubAutoService extends AccessibilityService {
     // ------------------------------------------------------------ end
 
     private void clearAttemptState() {
-        removeBadge();
         pendingName = "";
         pendingAppId = "";
         pendingNormalized = "";
@@ -940,14 +1338,21 @@ public class GameHubAutoService extends AccessibilityService {
                     .putString(KEY_OFFER_PKG, pkg)
                     .putLong(KEY_OFFER_AT, System.currentTimeMillis())
                     .apply();
-            String toastText = reason != null
-                    && reason.contains("não estar instalado")
-                    ? "Jogo não instalado no GameHub."
-                    : chainFromShortcut
-                            ? "Não achei o botão Jogar no GameHub."
-                            : "Não abriu sozinho. Volte ao M.A.R.K "
-                                    + "para ensinar.";
-            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show();
+            // The failure appears on the loading screen itself, with a
+            // "Fechar" (Close) button; the toast only comes in if it did not open.
+            if (!showLoadingFailed(reason)) {
+                String toastText = reason != null
+                        && reason.contains("não estar instalado")
+                        ? "Jogo não instalado no GameHub."
+                        : chainFromShortcut
+                                ? "Não achei o botão Jogar no GameHub."
+                                : "Não abriu sozinho. Volte ao M.A.R.K "
+                                        + "para ensinar.";
+                Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show();
+            }
+        } else if (success) {
+            // Hold the calm screen until the game takes over (or the cap).
+            beginLoadingHold();
         }
         clearAttemptState();
     }
@@ -1788,6 +2193,15 @@ public class GameHubAutoService extends AccessibilityService {
                 && now - cachedDefaultHomeAt < 30000L) {
             return cachedDefaultHomePkg;
         }
+        return defaultHomePackageFresh();
+    }
+
+    /**
+     * Default launcher resolved right now, uncached: switching into
+     * console mode (or out of it) must take effect immediately,
+     * without waiting for the 30s cache to expire.
+     */
+    private String defaultHomePackageFresh() {
         String resolved = "";
         try {
             Intent intent = new Intent(Intent.ACTION_MAIN);
@@ -1801,7 +2215,7 @@ public class GameHubAutoService extends AccessibilityService {
         } catch (Exception ignored) {
         }
         cachedDefaultHomePkg = resolved;
-        cachedDefaultHomeAt = now;
+        cachedDefaultHomeAt = System.currentTimeMillis();
         return resolved;
     }
 
@@ -1974,8 +2388,9 @@ public class GameHubAutoService extends AccessibilityService {
         checking = true;
         try {
             diagStart();
-            // After the Play tap the badge is already gone; do not show it again.
-            if (chainPlayTaps == 0) showBadge(badgeForRoute());
+            // Loading screen during the whole opening, including
+            // after the Play tap (it only leaves on hold/failure).
+            showLoading();
             AccessibilityNodeInfo root = foregroundRoot();
             String fgPkg = "";
             if (root != null) {
@@ -2027,7 +2442,7 @@ public class GameHubAutoService extends AccessibilityService {
 
     /**
      * Root of the foreground app window, ignoring Stark's own floating
-     * badge and the system UI.
+     * loading screen and the system UI.
      */
     private AccessibilityNodeInfo foregroundRoot() {
         try {
@@ -2074,6 +2489,19 @@ public class GameHubAutoService extends AccessibilityService {
      */
     private void stepHome(AccessibilityNodeInfo root, String fgPkg) {
         long now = System.currentTimeMillis();
+        if (!homeActionSent
+                && getPackageName().equals(defaultHomePackageFresh())) {
+            // Console mode (v17): M.A.R.K is the home screen, so the
+            // GameHub shortcut is not on its grid. Skip the shortcut
+            // route at once — without going to the "home screen" (its
+            // own grid), without looking for/tapping anything on it and
+            // without waiting out the route cap — and open from inside GameHub.
+            diagTimed("M.A.R.K é a tela inicial (modo console): "
+                    + "atalho do GameHub não fica na grade dele.");
+            fallbackToGameHub("modo console: sem atalho na grade "
+                    + "do M.A.R.K");
+            return;
+        }
         if (!homeActionSent) {
             homeActionSent = true;
             routeStartedAt = now;
@@ -2472,7 +2900,7 @@ public class GameHubAutoService extends AccessibilityService {
                 .putLong(KEY_UNTIL, deadline).apply();
         diagTimed("Atalho abriu o GameHub (" + pkg
                 + "). Continuando a cadeia: procurar Jogar e tocar.");
-        showBadge(badgeForRoute());
+        showLoading();
         scheduleCheck(150L);
     }
 
@@ -2538,7 +2966,6 @@ public class GameHubAutoService extends AccessibilityService {
                         chainPlayTaps = 2;
                         chainPlayTappedAt = now;
                         chainSignatureBeforePlay = signature;
-                        removeBadge();
                         scheduleCheck(500L);
                         return;
                     }
@@ -2571,7 +2998,6 @@ public class GameHubAutoService extends AccessibilityService {
                 chainPlayTaps = 1;
                 chainPlayTappedAt = now;
                 lastActionAt = now;
-                removeBadge();
                 scheduleCheck(400L);
                 return;
             }
@@ -2634,7 +3060,6 @@ public class GameHubAutoService extends AccessibilityService {
                         chainPlayTaps = 1;
                         chainPlayTappedAt = now;
                         lastActionAt = now;
-                        removeBadge();
                         scheduleCheck(500L);
                         return;
                     }
@@ -2720,7 +3145,7 @@ public class GameHubAutoService extends AccessibilityService {
         diagTimed("Rota do atalho não resolveu (" + reason
                 + "; páginas viradas: " + homePagesSwiped
                 + "). Reserva: abrir dentro do GameHub.");
-        showBadge(badgeForRoute());
+        showLoading();
         openTargetApp();
         scheduleCheck(300L);
     }
@@ -3726,7 +4151,7 @@ public class GameHubAutoService extends AccessibilityService {
                     .addStroke(new GestureDescription.StrokeDescription(
                             path, 0L, 110L))
                     .build();
-            return dispatchGesture(description,
+            return dispatchGestureCovered(description,
                     new GestureResultCallback() {
                         @Override
                         public void onCompleted(
@@ -3747,7 +4172,7 @@ public class GameHubAutoService extends AccessibilityService {
                                 teachGestureCancelled = true;
                             }
                         }
-                    }, handler);
+                    });
         } catch (Exception ignored) {
             return false;
         }
@@ -3763,10 +4188,93 @@ public class GameHubAutoService extends AccessibilityService {
                     .addStroke(new GestureDescription.StrokeDescription(
                             path, 0L, durationMs))
                     .build();
-            return dispatchGesture(description, null, null);
+            return dispatchGestureCovered(description, null);
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /**
+     * Dispatches an automation gesture. With the loading screen open,
+     * the gesture would hit it (it captures touch on purpose, so a
+     * user tap does not land blind on the launcher/GameHub); so the
+     * window becomes NON-touchable only for the instant of the
+     * gesture — it stays on screen, opaque, covering the scramble —
+     * and captures touch again right after the gesture completes or
+     * is cancelled. Without the screen (teaching, for example), it
+     * dispatches directly as before.
+     */
+    private boolean dispatchGestureCovered(
+            final GestureDescription description,
+            final GestureResultCallback callback) {
+        if (!loadingShown || loadingState == LOADING_DISMISSING
+                || loadingState == LOADING_NONE) {
+            return dispatchGesture(description, callback, handler);
+        }
+        if (!loadingPassThroughLogged) {
+            loadingPassThroughLogged = true;
+            diagTimed("Gestos da automação passam por baixo da tela "
+                    + "de carregamento (janela não tocável só no "
+                    + "instante do gesto, sem sair da tela).");
+        }
+        passThroughCount++;
+        final int generation = ++passThroughGeneration;
+        setLoadingTouchable(false);
+        // A moment for the system to apply the non-touchable window
+        // before the gesture is dispatched to the screen underneath.
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (pendingName.isEmpty()
+                        && loadingState != LOADING_ACTIVE
+                        && loadingState != LOADING_FAILED) {
+                    // Cancelled while the gesture was waiting: do not tap.
+                    restorePassThrough();
+                    return;
+                }
+                boolean sent = false;
+                try {
+                    sent = dispatchGesture(description,
+                            new GestureResultCallback() {
+                                @Override public void onCompleted(
+                                        GestureDescription g) {
+                                    if (callback != null) {
+                                        callback.onCompleted(g);
+                                    }
+                                    handler.postDelayed(new Runnable() {
+                                        @Override public void run() {
+                                            restorePassThrough();
+                                        }
+                                    }, 60L);
+                                }
+                                @Override public void onCancelled(
+                                        GestureDescription g) {
+                                    if (callback != null) {
+                                        callback.onCancelled(g);
+                                    }
+                                    handler.postDelayed(new Runnable() {
+                                        @Override public void run() {
+                                            restorePassThrough();
+                                        }
+                                    }, 60L);
+                                }
+                            }, handler);
+                } catch (Exception ignored) {
+                }
+                if (!sent) restorePassThrough();
+            }
+        }, 70L);
+        // Safety net: never leave the window stuck non-touchable
+        // (only acts if no newer gesture is in progress).
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (passThroughCount > 0
+                        && generation == passThroughGeneration) {
+                    passThroughCount = 0;
+                    setLoadingTouchable(true);
+                }
+            }
+        }, 3000L);
+        return true;
     }
 
     // ------------------------------------------------------------ utilities
