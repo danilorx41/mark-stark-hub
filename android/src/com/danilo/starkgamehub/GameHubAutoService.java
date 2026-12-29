@@ -119,7 +119,16 @@ import java.util.concurrent.Executors;
  * arrival at the launcher during the session. Long-pressing the
  * ball disarms (escape to the real home screen), switching to
  * another app or opening recents does not pull back, and permanent
- * console mode intercepts nothing (Home already is the grid). The
+ * console mode intercepts nothing (Home already is the grid).
+ * Mark 24 (user report): even after returning to the grid,
+ * pressing Home fell into the Android menu, because the session
+ * disarmed on reaching the grid. Now the session does NOT disarm
+ * on the grid: on the grid, Home intercepts and brings the grid
+ * back, repeatedly, until the explicit escape (long-press the
+ * ball — visible on the grid during the session too —, the menu
+ * option, or turning the switch off). Giving up on one launcher
+ * arrival no longer disarms either: a cooldown starts and the
+ * session stays active for the next Home. The
  * GameHub calm screen gained simple redundant signals (window
  * event, periodic foreground check and the shortcut chain), exit
  * from the failure state too, and a short cap — without returning
@@ -167,6 +176,14 @@ public class GameHubAutoService extends AccessibilityService {
             "portable_console_saw_game_at";
     private static final String KEY_PORTABLE_ACTUAL_PKG =
             "portable_console_actual_pkg";
+    // Mark 24: "already back on the grid" and the first-return
+    // toast persist, so the continuous session survives a service
+    // restart without losing Home interception on the grid or
+    // repeating the toast.
+    private static final String KEY_PORTABLE_GRID_AT =
+            "portable_console_grid_at";
+    private static final String KEY_PORTABLE_TOAST_AT =
+            "portable_console_toast_at";
 
     static final String MODE_AUTO = "auto";
     static final String MODE_TEACH = "teach";
@@ -330,6 +347,15 @@ public class GameHubAutoService extends AccessibilityService {
     private String portableActualPkg = "";
     private boolean portableLauncherDiagDone = false;
     private boolean portableBlockedDiagDone = false;
+    // Mark 24: continuous session — already back on the grid in
+    // this session (Home on the grid intercepts too), first-return
+    // toast already shown, cooldown after giving up on an arrival,
+    // and the next scheduled poll (so window events cannot starve it).
+    private boolean portableReturnedToGrid = false;
+    private boolean portableGridToastShown = false;
+    private boolean portableGiveUpToastShown = false;
+    private long portableReturnCooldownUntil = 0L;
+    private long returnBallPollAt = 0L;
     // v23: minimal visible accessibility window during the
     // return (exemption from background activity launch blocking).
     private View returnOverlayView = null;
@@ -574,13 +600,63 @@ public class GameHubAutoService extends AccessibilityService {
                     if (!enabled) {
                         svc.disarmPortableConsole(
                                 "desligado nas configurações");
+                        svc.updateReturnBall(
+                                svc.lastSeenForegroundPkg);
                     } else {
                         svc.loadReturnSession();
+                        svc.updateReturnBall(
+                                svc.lastSeenForegroundPkg);
                         svc.scheduleReturnBallPoll(250L);
                     }
                 }
             });
         }
+    }
+
+    /**
+     * Is a portable session active right now? Real saved state
+     * (switch, session opened from M.A.R.K, no escape, not expired)
+     * — this decides whether the menu shows "Sair do modo console
+     * portátil" ("Leave portable console mode"), even after a
+     * service restart.
+     */
+    static boolean isPortableSessionActive(Context context) {
+        if (!isPortableConsoleEnabled(context)) return false;
+        SharedPreferences prefs =
+                context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String pkg = prefs.getString(KEY_RETURN_PKG, "");
+        long at = prefs.getLong(KEY_RETURN_AT, 0L);
+        long disarmedAt = prefs.getLong(KEY_PORTABLE_DISARMED_AT, 0L);
+        return pkg != null && !pkg.isEmpty() && at > 0L
+                && disarmedAt < at
+                && !PortableConsolePolicy.isExpired(
+                        at, System.currentTimeMillis());
+    }
+
+    /**
+     * Menu escape (Mark 24): disarm the session at once. The disarm
+     * is written synchronously before any trip to the home screen,
+     * so the poll never intercepts the escape's own Home; the
+     * service, if running, only confirms the state. Returns whether
+     * a session was active.
+     */
+    static boolean exitPortableConsole(Context context) {
+        boolean wasActive = isPortableSessionActive(context);
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(KEY_PORTABLE_DISARMED_AT,
+                        System.currentTimeMillis())
+                .apply();
+        final GameHubAutoService svc = instance;
+        if (svc != null) {
+            svc.handler.post(new Runnable() {
+                @Override public void run() {
+                    svc.disarmPortableConsole(
+                            "escape pela opção no menu");
+                    svc.updateReturnBall(svc.lastSeenForegroundPkg);
+                }
+            });
+        }
+        return wasActive;
     }
 
     /**
@@ -640,6 +716,8 @@ public class GameHubAutoService extends AccessibilityService {
         portableArmed = false;
         portableReturnInFlightAt = 0L;
         portableReturnStartedAt = 0L;
+        portableReturnAttempts = 0;
+        portableReturnCooldownUntil = 0L;
         handler.removeCallbacks(portableRecentsSearch);
         removeReturnOverlay();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -667,6 +745,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .remove(KEY_PORTABLE_DISARMED_AT)
                 .remove(KEY_PORTABLE_SAW_AT)
                 .remove(KEY_PORTABLE_ACTUAL_PKG)
+                .remove(KEY_PORTABLE_GRID_AT)
+                .remove(KEY_PORTABLE_TOAST_AT)
                 .apply();
         final GameHubAutoService svc = instance;
         if (svc == null && isPortableConsoleEnabled(context)) {
@@ -691,7 +771,10 @@ public class GameHubAutoService extends AccessibilityService {
                     if (svc.portableArmed) {
                         svc.portableDiag("Sessão armada ao abrir pelo "
                                 + "M.A.R.K (" + fPkg + "); sair para a "
-                                + "tela inicial volta para a grade.");
+                                + "tela inicial volta para a grade e, "
+                                + "já na grade, o Início também volta "
+                                + "para a grade até segurar a bolinha "
+                                + "ou sair pelo menu.");
                     } else {
                         svc.portableDiag("Sessão não armada (modo "
                                 + "console portátil desligado nas "
@@ -742,6 +825,15 @@ public class GameHubAutoService extends AccessibilityService {
             portableLastForeground = "";
             portableLauncherDiagDone = false;
             portableBlockedDiagDone = false;
+            // Mark 24: continuous session restored after restart.
+            long gridAt = prefs.getLong(KEY_PORTABLE_GRID_AT, 0L);
+            portableReturnedToGrid = returnSessionAt > 0L
+                    && gridAt >= returnSessionAt;
+            long toastAt = prefs.getLong(KEY_PORTABLE_TOAST_AT, 0L);
+            portableGridToastShown = returnSessionAt > 0L
+                    && toastAt >= returnSessionAt;
+            portableGiveUpToastShown = false;
+            portableReturnCooldownUntil = 0L;
         }
     }
 
@@ -764,6 +856,10 @@ public class GameHubAutoService extends AccessibilityService {
         portableActualPkg = "";
         portableLauncherDiagDone = false;
         portableBlockedDiagDone = false;
+        portableReturnedToGrid = false;
+        portableGridToastShown = false;
+        portableGiveUpToastShown = false;
+        portableReturnCooldownUntil = 0L;
         handler.removeCallbacks(portableRecentsSearch);
         if (!keepReturnOverlay) removeReturnOverlay();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -772,6 +868,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .remove(KEY_PORTABLE_DISARMED_AT)
                 .remove(KEY_PORTABLE_SAW_AT)
                 .remove(KEY_PORTABLE_ACTUAL_PKG)
+                .remove(KEY_PORTABLE_GRID_AT)
+                .remove(KEY_PORTABLE_TOAST_AT)
                 .apply();
         removeReturnBallNow();
         handler.removeCallbacks(returnBallPoll);
@@ -787,7 +885,10 @@ public class GameHubAutoService extends AccessibilityService {
         if (!returnSessionPkg.isEmpty()
                 && (ballWants || portableArmed
                         || portableReturnInFlightAt > 0L)) {
+            returnBallPollAt = System.currentTimeMillis() + delayMs;
             handler.postDelayed(returnBallPoll, delayMs);
+        } else {
+            returnBallPollAt = 0L;
         }
     }
 
@@ -897,17 +998,31 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     /**
-     * Heart of portable console mode (v23): watches who is in
-     * the foreground during the armed session. Any app that is
-     * not M.A.R.K/launcher/recents/system counts as game seen
-     * (the real package may differ from the armed one); arriving
-     * at the launcher brings M.A.R.K via redundant routes; reaching
-     * the grid disarms; another app/recents neither pulls nor disarms.
+     * Heart of portable console mode (v23; continuous session in
+     * Mark 24): watches who is in the foreground during the armed
+     * session. Any app that is not M.A.R.K/launcher/recents/system
+     * counts as game seen (the real package may differ from the
+     * armed one); arriving at the launcher brings M.A.R.K via
+     * redundant routes — including already on the grid, when the
+     * user presses Home (exactly where the previous build fell
+     * into the Android menu, because it disarmed on reaching the
+     * grid). Reaching the grid does NOT disarm anymore; another
+     * app/recents neither pulls nor disarms; only the explicit
+     * escape or expiry ends the session.
      */
     private void observePortableForeground(String fgPkg,
                                            String className) {
         if (fgPkg == null || fgPkg.isEmpty()) return;
         if (!portableArmed) return;
+        // A synchronously written escape (menu) counts at once,
+        // even if the handler has not confirmed the disarm yet: the
+        // escape's own Home is never intercepted.
+        long disarmedAt = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getLong(KEY_PORTABLE_DISARMED_AT, 0L);
+        if (disarmedAt >= returnSessionAt && returnSessionAt > 0L) {
+            portableArmed = false;
+            return;
+        }
         long now = System.currentTimeMillis();
         if (PortableConsolePolicy.isExpired(returnSessionAt, now)) {
             disarmPortableConsole("sessão expirou ("
@@ -921,27 +1036,65 @@ public class GameHubAutoService extends AccessibilityService {
         boolean isRecents = looksLikeRecents(className);
         boolean isLauncher = isLauncherPackage(fgPkg);
 
-        // Reached the grid: return succeeded (or manual return).
+        // Reached the grid (Mark 24): return succeeded (or manual
+        // return) does NOT disarm — the session stays active and
+        // Home, already on the grid, comes back to the grid again.
+        // The initial grid, before the game is seen, is not a
+        // return (just the launch starting point).
         if (fgPkg.equals(getPackageName())) {
-            if (portableSawGame || portableReturnAttempts > 0) {
-                String name = returnSessionName;
-                portableDiag("Chegou à grade do M.A.R.K; sessão "
-                        + "encerrada aqui.");
-                disarmPortableConsole("voltou ao menu do M.A.R.K");
-                clearReturnSession();
-                if (name != null && !name.isEmpty()) {
-                    Toast.makeText(this, "Voltou ao M.A.R.K. \""
-                                    + name + "\" continua aberto em "
-                                    + "segundo plano.",
-                            Toast.LENGTH_SHORT).show();
+            boolean realReturn = portableSawGame
+                    || portableReturnAttempts > 0
+                    || portableReturnedToGrid;
+            if (realReturn) {
+                if (changed || !portableReturnedToGrid) {
+                    portableDiag("Voltou à grade do M.A.R.K; sessão "
+                            + "portátil continua ativa — apertar "
+                            + "Início aqui volta para a grade, até "
+                            + "segurar a bolinha ou sair pelo menu.");
+                }
+                if (!portableReturnedToGrid) {
+                    portableReturnedToGrid = true;
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putLong(KEY_PORTABLE_GRID_AT, now)
+                            .apply();
+                }
+                portableReturnInFlightAt = 0L;
+                portableReturnStartedAt = 0L;
+                portableReturnAttempts = 0;
+                portableReturnCooldownUntil = 0L;
+                portableLauncherDiagDone = false;
+                portableBlockedDiagDone = false;
+                handler.removeCallbacks(portableRecentsSearch);
+                removeReturnOverlay();
+                if (!portableGridToastShown) {
+                    portableGridToastShown = true;
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putLong(KEY_PORTABLE_TOAST_AT, now)
+                            .apply();
+                    String name = returnSessionName;
+                    Toast.makeText(this,
+                            "Modo console portátil ativo: o Início "
+                                    + "volta para o M.A.R.K"
+                                    + (name != null && !name.isEmpty()
+                                            ? " (\"" + name
+                                                    + "\" continua "
+                                                    + "aberto)"
+                                            : "")
+                                    + ". Segure a bolinha para sair.",
+                            Toast.LENGTH_LONG).show();
                 }
             }
             return;
         }
         if (fgPkg.equals("com.android.systemui")) {
-            if (isRecents && changed && portableSawGame) {
-                portableDiag("Passou pelos recentes (SystemUI); "
-                        + "sessão segue armada.");
+            if (isRecents && changed) {
+                // New pass: the next launcher arrival is a new
+                // arrival, with no inherited cooldown.
+                portableReturnCooldownUntil = 0L;
+                if (portableSawGame || portableReturnedToGrid) {
+                    portableDiag("Passou pelos recentes (SystemUI); "
+                            + "sessão segue armada.");
+                }
             }
             return;
         }
@@ -966,14 +1119,15 @@ public class GameHubAutoService extends AccessibilityService {
                     && !fgPkg.equals(portableActualPkg)
                     && !fgPkg.equals(returnSessionPkg)) {
                 portableDiag("Primeiro plano agora é " + fgPkg
-                        + "; sessão segue armada até voltar à grade, "
-                        + "segurar a bolinha ou expirar.");
+                        + "; sessão segue armada até segurar a "
+                        + "bolinha, sair pelo menu ou expirar.");
             }
             // Back in the game: reset the return sequence so the next
             // exit starts from the first route.
             portableReturnInFlightAt = 0L;
             portableReturnStartedAt = 0L;
             portableReturnAttempts = 0;
+            portableReturnCooldownUntil = 0L;
             portableLauncherDiagDone = false;
             handler.removeCallbacks(portableRecentsSearch);
             removeReturnOverlay();
@@ -981,30 +1135,41 @@ public class GameHubAutoService extends AccessibilityService {
         }
 
         if (isRecents) {
-            if (changed && portableSawGame) {
-                portableDiag("Passou pelos recentes (" + fgPkg
-                        + "); sessão segue armada — sair para a tela "
-                        + "inicial ainda volta ao M.A.R.K.");
+            if (changed) {
+                portableReturnCooldownUntil = 0L;
+                if (portableSawGame || portableReturnedToGrid) {
+                    portableDiag("Passou pelos recentes (" + fgPkg
+                            + "); sessão segue armada — sair para a "
+                            + "tela inicial ainda volta ao M.A.R.K.");
+                }
             }
             return;
         }
         if (!isLauncher) return;
 
-        if (portableSawGame && !portableLauncherDiagDone) {
+        boolean established = PortableConsolePolicy
+                .isSessionEstablished(portableSawGame,
+                        portableReturnedToGrid);
+        if (established && !portableLauncherDiagDone) {
             portableLauncherDiagDone = true;
             portableDiag("Chegou à tela inicial (" + fgPkg
                     + (className != null && !className.isEmpty()
                             ? ", " + className : "")
-                    + ") durante a sessão.");
+                    + ") durante a sessão"
+                    + (portableReturnedToGrid
+                            ? " (Home já na grade ou saída do jogo)"
+                            : "")
+                    + "; trazendo a grade de volta.");
         }
         boolean automationPending = automationPendingFresh();
         boolean should = PortableConsolePolicy.shouldReturnToHub(
                 isPortableConsoleEnabled(this), portableArmed,
-                portableSawGame, returnSessionPkg, fgPkg,
+                established, returnSessionPkg, fgPkg,
                 getPackageName(), isLauncher, isRecents,
                 getPackageName().equals(defaultHomePackage()),
                 automationPending, loadingShown, teachOverlayShown,
-                returnSessionAt, now, portableReturnAttempts);
+                returnSessionAt, now, portableReturnAttempts,
+                portableReturnCooldownUntil);
         if (!should) {
             if (portableSawGame && !portableBlockedDiagDone
                     && (automationPending || loadingShown
@@ -1018,20 +1183,36 @@ public class GameHubAutoService extends AccessibilityService {
                                         : "o ensino terminar")
                         + " para interceptar.");
             }
-            if (PortableConsolePolicy.shouldGiveUp(isLauncher,
+            if (PortableConsolePolicy.shouldGiveUpArrival(isLauncher,
                     isRecents, portableReturnAttempts,
                     portableReturnStartedAt, now)) {
-                portableDiag("Todas as rotas de retorno falharam e o "
-                        + "launcher continua na frente; desistindo e "
-                        + "desativando a sessão.");
-                disarmPortableConsole(
-                        "não conseguiu trazer o M.A.R.K");
-                clearReturnSession();
-                Toast.makeText(this, "Não consegui voltar ao "
-                                + "M.A.R.K sozinho. Toque no ícone "
-                                + "dele; o diagnóstico da abertura "
-                                + "mostra as rotas tentadas.",
-                        Toast.LENGTH_LONG).show();
+                // Mark 24: giving up on this arrival does NOT
+                // disarm. Cooldown starts and the session stays
+                // active for the next Home/attempt — repeated
+                // returns are the requested behavior.
+                portableDiag("Todas as rotas desta chegada falharam "
+                        + "e o launcher continua na frente; respiro "
+                        + "de " + (PortableConsolePolicy
+                                .RETURN_COOLDOWN_MS / 1000L)
+                        + "s e a sessão continua ativa para o "
+                        + "próximo Início.");
+                portableReturnAttempts = 0;
+                portableReturnInFlightAt = 0L;
+                portableReturnStartedAt = 0L;
+                portableReturnCooldownUntil = now
+                        + PortableConsolePolicy.RETURN_COOLDOWN_MS;
+                portableLauncherDiagDone = false;
+                handler.removeCallbacks(portableRecentsSearch);
+                removeReturnOverlay();
+                if (!portableGiveUpToastShown) {
+                    portableGiveUpToastShown = true;
+                    Toast.makeText(this, "Não consegui voltar ao "
+                                    + "M.A.R.K desta vez, mas o modo "
+                                    + "portátil segue ativo: aperte "
+                                    + "Início de novo ou toque no "
+                                    + "ícone dele.",
+                            Toast.LENGTH_LONG).show();
+                }
             }
             return;
         }
@@ -1355,18 +1536,20 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     private void updateReturnBall(String foregroundPkg) {
-        if (foregroundPkg != null && !foregroundPkg.isEmpty()) {
+        if (foregroundPkg != null && !foregroundPkg.isEmpty()
+                && !foregroundPkg.equals("com.android.systemui")) {
             lastSeenForegroundPkg = foregroundPkg;
         }
-        boolean automationPending = !pendingName.isEmpty()
-                && MODE_AUTO.equals(pendingMode);
+        String fg = foregroundPkg != null && !foregroundPkg.isEmpty()
+                ? foregroundPkg : lastSeenForegroundPkg;
         boolean show = ReturnBallPolicy.shouldShow(
                 isReturnBallEnabled(this), returnHiddenForSession,
                 returnSessionPkg, portableActualPkg,
-                lastSeenForegroundPkg,
+                fg,
                 getPackageName(),
-                isLauncherPackage(lastSeenForegroundPkg),
-                loadingShown, automationPending, teachOverlayShown);
+                isLauncherPackage(fg),
+                loadingShown, automationPendingFresh(),
+                teachOverlayShown, portableArmed);
         if (show) showReturnBall();
         else removeReturnBallNow();
     }
@@ -1502,7 +1685,17 @@ public class GameHubAutoService extends AccessibilityService {
                 if (event.getActionMasked() == MotionEvent.ACTION_UP
                         && System.currentTimeMillis()
                                 - returnBallDownAt < 650L) {
-                    bringHubToFront(false, true);
+                    if (getPackageName().equals(
+                            lastSeenForegroundPkg)) {
+                        // Already on the grid: tap does nothing;
+                        // long-press is the portable-mode escape.
+                        Toast.makeText(this,
+                                "Segure a bolinha para sair do modo "
+                                        + "console portátil.",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        bringHubToFront(false, false);
+                    }
                 }
                 return true;
             default:
@@ -1542,7 +1735,11 @@ public class GameHubAutoService extends AccessibilityService {
     /**
      * Long-press: hides until the next Hub launch and disarms the
      * portable console mode for this session — the clear escape to
-     * reach the real home screen without M.A.R.K pulling back.
+     * reach the real home screen without M.A.R.K pulling back. On
+     * the grid (ball visible during the session, Mark 24),
+     * long-press disarms and goes straight to the real home
+     * screen; inside the game it only disarms/hides and Home
+     * becomes normal again.
      */
     private void hideReturnBallForSession() {
         if (returnBallDragged || returnSessionPkg.isEmpty()) return;
@@ -1553,8 +1750,13 @@ public class GameHubAutoService extends AccessibilityService {
                         System.currentTimeMillis())
                 .apply();
         boolean wasArmed = portableArmed;
+        boolean onGrid = getPackageName().equals(
+                lastSeenForegroundPkg)
+                || getPackageName().equals(portableLastForeground);
         if (wasArmed) {
-            portableDiag("Escape: bolinha segurada dentro do jogo.");
+            portableDiag("Escape: bolinha segurada "
+                    + (onGrid ? "na grade" : "dentro do jogo")
+                    + ".");
             disarmPortableConsole(
                     "escape pela bolinha (segurar)");
         }
@@ -1562,46 +1764,42 @@ public class GameHubAutoService extends AccessibilityService {
         // Escape disarmed: with no armed session, the poll may stop.
         if (!portableArmed) handler.removeCallbacks(returnBallPoll);
         Toast.makeText(this, wasArmed
-                        ? "Bolinha escondida e modo console portátil "
-                                + "desligado nesta sessão: o Início "
-                                + "vai para a tela inicial normal."
+                        ? "Modo console portátil desligado nesta "
+                                + "sessão: o Início vai para a tela "
+                                + "inicial normal."
                         : "Bolinha escondida até abrir pelo "
                                 + "M.A.R.K de novo.",
                 Toast.LENGTH_LONG).show();
+        if (wasArmed && onGrid) {
+            boolean ok = false;
+            try {
+                ok = performGlobalAction(GLOBAL_ACTION_HOME);
+            } catch (Exception ignored) {
+            }
+            portableDiag("Escape na grade: Início para a tela "
+                    + "inicial real "
+                    + (ok ? "enviado." : "recusado pelo sistema."));
+        }
     }
 
     /**
-     * Brings the grid forward. Does not kill the game — it stays
-     * in the background, like the Home button. endSession=true
-     * (ball tap) ends the session at once; the portable mode
-     * keeps it until the grid actually takes the foreground.
+     * Brings the grid forward (ball tap inside the game). Does not
+     * kill the game — it stays in the background, like the Home
+     * button — and, since Mark 24, does NOT end the portable
+     * session: already on the grid, Home keeps coming back to
+     * M.A.R.K until the explicit escape.
      */
     private void bringHubToFront(boolean fromPortable,
                                  boolean endSession) {
         String name = returnSessionName;
-        // v23: visible overlay BEFORE calling and session ended
-        // after the call — before, the ball vanished first and the
-        // background launch could be silently blocked.
+        // Visible overlay BEFORE calling: with no visible window,
+        // the background launch can be silently blocked.
         ensureReturnOverlay();
         startHubDirect(
                 PortableConsolePolicy.ROUTE_OVERLAY_DIRECT, false);
-        if (endSession) {
-            if (portableArmed) {
-                portableDiag("Voltou pela bolinha de retorno.");
-                // disarm removes the overlay; keep it until the grid takes over.
-                portableArmed = false;
-                portableReturnInFlightAt = 0L;
-                portableReturnStartedAt = 0L;
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putLong(KEY_PORTABLE_DISARMED_AT,
-                                System.currentTimeMillis())
-                        .apply();
-                portableDiag("Modo console port\u00e1til desativado: "
-                        + "voltou pela bolinha.");
-            }
-            clearReturnSession(true);
-            handler.removeCallbacks(returnOverlayCleanup);
-            handler.postDelayed(returnOverlayCleanup, 4000L);
+        if (portableArmed) {
+            portableDiag("Voltou pela bolinha de retorno; sessão "
+                    + "portátil continua ativa na grade.");
         }
         if (name != null && !name.isEmpty()) {
             Toast.makeText(this, "Voltou ao M.A.R.K. \"" + name
@@ -1822,14 +2020,31 @@ public class GameHubAutoService extends AccessibilityService {
         // Back cancels the loading screen: request the key filter
         // (also declared in the XML). Outside the loading
         // screen, onKeyEvent consumes nothing.
+        // Mark 24: flagRetrieveInteractiveWindows so getWindows
+        // really sees the windows (without it, the poll could miss
+        // launcher/grid and Home fell into the Android menu), and
+        // typeWindowsChanged as an extra window-change signal —
+        // preserving every flag/type already declared.
         try {
             AccessibilityServiceInfo info = getServiceInfo();
-            if (info != null && (info.flags
-                    & AccessibilityServiceInfo
-                            .FLAG_REQUEST_FILTER_KEY_EVENTS) == 0) {
-                info.flags |= AccessibilityServiceInfo
-                        .FLAG_REQUEST_FILTER_KEY_EVENTS;
-                setServiceInfo(info);
+            if (info != null) {
+                int wantFlags = AccessibilityServiceInfo
+                        .FLAG_REQUEST_FILTER_KEY_EVENTS
+                        | AccessibilityServiceInfo
+                                .FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                int wantTypes = AccessibilityEvent
+                        .TYPE_WINDOW_STATE_CHANGED
+                        | AccessibilityEvent
+                                .TYPE_WINDOW_CONTENT_CHANGED
+                        | AccessibilityEvent.TYPE_VIEW_CLICKED
+                        | AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+                if ((info.flags & wantFlags) != wantFlags
+                        || (info.eventTypes & wantTypes)
+                                != wantTypes) {
+                    info.flags |= wantFlags;
+                    info.eventTypes |= wantTypes;
+                    setServiceInfo(info);
+                }
             }
         } catch (Exception ignored) {
         }
@@ -1898,20 +2113,35 @@ public class GameHubAutoService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
-        // The return ball tracks the foreground even with no
-        // automation pending. Events from our own overlay/system
-        // do not count as an app switch.
+        // The return ball and portable console mode track the
+        // foreground even with no automation pending. Our own grid
+        // counts as a return (session stays active, Mark 24);
+        // recents/SystemUI do not disarm.
         try {
+            if (event.getEventType()
+                    == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                // Extra window-change signal: check the foreground
+                // now, without postponing an already-near poll (an
+                // event storm must not starve the poll).
+                if (portableArmed && !returnSessionPkg.isEmpty()
+                        && returnBallPollAt
+                                - System.currentTimeMillis() > 250L) {
+                    scheduleReturnBallPoll(120L);
+                }
+            }
             CharSequence seen = event.getPackageName();
             if (seen != null && seen.length() > 0
                     && event.getEventType()
                             == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 String seenPkg = seen.toString();
                 if (seenPkg.equals(getPackageName())) {
+                    lastSeenForegroundPkg = seenPkg;
                     observePortableForeground(seenPkg, "");
+                    updateReturnBall(seenPkg);
                 } else if (seenPkg.equals("com.android.systemui")) {
                     observePortableForeground(seenPkg,
                             textOf(event.getClassName()));
+                    updateReturnBall(seenPkg);
                 } else {
                     lastSeenForegroundPkg = seenPkg;
                     observePortableForeground(seenPkg,

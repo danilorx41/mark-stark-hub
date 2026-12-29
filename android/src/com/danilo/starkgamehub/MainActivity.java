@@ -1046,6 +1046,13 @@ public class MainActivity extends Activity {
                 + "Modo console (tela inicial): "
                 + (consoleOn ? "ligado" : "desligado"));
         actions.add(23);
+        if (GameHubAutoService.isPortableSessionActive(this)) {
+            // Visible exit from the active portable session
+            // (Mark 24): without it, Home on the grid always
+            // comes back here.
+            labels.add("Sair do modo console portátil");
+            actions.add(24);
+        }
         labels.add("Configurações"); actions.add(12);
         new AlertDialog.Builder(this)
                 .setTitle("M.A.R.K · " + items.size()
@@ -1065,6 +1072,7 @@ public class MainActivity extends Activity {
                             case 21: showGameHubAutoGuide(null); break;
                             case 22: showAllApps(); break;
                             case 23: showConsoleModeDialog(); break;
+                            case 24: exitPortableConsoleMode(); break;
                         }
                     }
                 })
@@ -1156,35 +1164,50 @@ public class MainActivity extends Activity {
                 GameHubAutoService.isReturnBallEnabled(this);
         final boolean portableOn =
                 GameHubAutoService.isPortableConsoleEnabled(this);
-        String[] labels = {
-                (showNames ? "\u2713 " : "") + "Mostrar nomes dos jogos",
-                (hideEmus ? "\u2713 " : "") + "Ocultar emuladores da grade",
-                (consoleOn ? "\u2713 " : "")
-                        + "Modo console (tela inicial): "
-                        + (consoleOn ? "ligado" : "desligado"),
-                (returnBallOn ? "\u2713 " : "")
-                        + "Bolinha de retorno no jogo: "
-                        + (returnBallOn ? "ligada" : "desligada"),
-                (portableOn ? "\u2713 " : "")
-                        + "Modo console portátil ao abrir jogo: "
-                        + (portableOn ? "ligado" : "desligado"),
-                "Skin do fundo",
-                "Diagnóstico da abertura"
-        };
+        final List<String> settingLabels = new ArrayList<String>();
+        final List<Integer> settingActions = new ArrayList<Integer>();
+        settingLabels.add((showNames ? "\u2713 " : "")
+                + "Mostrar nomes dos jogos");
+        settingActions.add(0);
+        settingLabels.add((hideEmus ? "\u2713 " : "")
+                + "Ocultar emuladores da grade");
+        settingActions.add(1);
+        settingLabels.add((consoleOn ? "\u2713 " : "")
+                + "Modo console (tela inicial): "
+                + (consoleOn ? "ligado" : "desligado"));
+        settingActions.add(2);
+        settingLabels.add((returnBallOn ? "\u2713 " : "")
+                + "Bolinha de retorno no jogo: "
+                + (returnBallOn ? "ligada" : "desligada"));
+        settingActions.add(3);
+        settingLabels.add((portableOn ? "\u2713 " : "")
+                + "Modo console portátil ao abrir jogo: "
+                + (portableOn ? "ligado" : "desligado"));
+        settingActions.add(4);
+        if (GameHubAutoService.isPortableSessionActive(this)) {
+            settingLabels.add("Sair do modo console portátil");
+            settingActions.add(7);
+        }
+        settingLabels.add("Skin do fundo");
+        settingActions.add(5);
+        settingLabels.add("Diagnóstico da abertura");
+        settingActions.add(6);
+        String[] labels = settingLabels.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("Configurações")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) {
+                        int action = settingActions.get(which);
+                        if (action == 0) {
                             prefs.edit().putBoolean("show_names", !showNames).apply();
                             refreshHubGrid();
-                        } else if (which == 1) {
+                        } else if (action == 1) {
                             prefs.edit().putBoolean("hide_emulators", !hideEmus).apply();
                             refreshHubGrid();
-                        } else if (which == 2) {
+                        } else if (action == 2) {
                             showConsoleModeDialog();
-                        } else if (which == 3) {
+                        } else if (action == 3) {
                             boolean next = !returnBallOn;
                             GameHubAutoService.setReturnBallEnabled(
                                     MainActivity.this, next);
@@ -1200,7 +1223,7 @@ public class MainActivity extends Activity {
                                                     + "M.A.R.K; ative em "
                                                     + "Abertura automática.")
                                     : "Bolinha de retorno desligada.");
-                        } else if (which == 4) {
+                        } else if (action == 4) {
                             boolean next = !portableOn;
                             GameHubAutoService
                                     .setPortableConsoleEnabled(
@@ -1209,12 +1232,15 @@ public class MainActivity extends Activity {
                                     ? (GameHubAutoService.isRunning()
                                             ? "Modo console portátil "
                                                     + "ligado: sair do "
-                                                    + "jogo para a tela "
-                                                    + "inicial volta "
-                                                    + "para o M.A.R.K; "
+                                                    + "jogo volta para "
+                                                    + "o M.A.R.K e, já "
+                                                    + "na grade, o "
+                                                    + "Início também; "
                                                     + "segurar a "
-                                                    + "bolinha desliga "
-                                                    + "na sessão."
+                                                    + "bolinha ou sair "
+                                                    + "pelo menu "
+                                                    + "desliga na "
+                                                    + "sessão."
                                             : "Modo console portátil "
                                                     + "ligado. Ele usa o "
                                                     + "serviço de "
@@ -1223,14 +1249,33 @@ public class MainActivity extends Activity {
                                                     + "Abertura "
                                                     + "automática.")
                                     : "Modo console portátil desligado.");
-                        } else if (which == 5) {
+                        } else if (action == 5) {
                             showSkinDialog();
+                        } else if (action == 7) {
+                            exitPortableConsoleMode();
                         } else {
                             showGameHubDiagnostic();
                         }
                     }
                 })
                 .show();
+    }
+
+    /**
+     * Portable-session escape from the menu (Mark 24): disarm at
+     * once and go to the real home screen. Without this the user
+     * would be trapped coming back to the grid on every Home.
+     */
+    private void exitPortableConsoleMode() {
+        GameHubAutoService.exitPortableConsole(this);
+        toast("Modo console portátil desligado nesta sessão.");
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (Exception ignored) {
+        }
     }
 
     // ------------------------------------------------------------ console mode

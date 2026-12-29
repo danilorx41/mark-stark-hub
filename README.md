@@ -13,8 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, v23) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 24) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
+
+Updates are named **Mark + number** (Mark 24, Mark 25, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -167,7 +169,9 @@ grid — no recents screen, and the game is not killed, it stays in
 the background like pressing Home. **Long-press** hides it until the
 next opening from the Hub; **drag** moves it to another corner. It
 only appears over the session M.A.R.K itself opened (never on the
-grid, home screen, system UI or other apps), it also works inside
+home screen, system UI or other apps; since Mark 24 it also stays
+visible on the grid while a portable console session is active, as
+the escape), it also works inside
 the game in console mode, and it can be turned off in round button →
 *"Configurações"* (Settings) → *"Bolinha de retorno no jogo"*
 ("Return ball in game"), on by default. It uses the same
@@ -176,15 +180,19 @@ permission. Since v22, long-pressing it also disarms the portable
 console session below — that is the escape hatch to the real home
 screen.
 
-### Portable console mode (Android, v22; hardened in v23)
+### Portable console mode (Android, v22; hardened in v23; continuous session in Mark 24)
 
 The user's next design: opening an Android game/app from M.A.R.K
 (and likewise an emulator ROM or a GameHub game) **arms a portable
 console session**. Leaving the game to the Android home screen —
 Home button, or Back out of the game — brings the **M.A.R.K grid
 forward at once**, with no recents screen and without killing the
-game; **reaching the grid disarms the session by itself**, exactly
-as he asked. Honest limit: Android does not let any app silently
+game. Since **Mark 24** the session is **continuous**: reaching
+the grid does **not** disarm it, so pressing Home already on the
+grid brings the grid back again, repeatedly, until the explicit
+escape — that was his report after v23, where Home on the grid
+fell into the Android menu because the session had disarmed on
+arrival. Honest limit: Android does not let any app silently
 swap the default launcher or undo that swap, so this never becomes
 the default launcher — the existing accessibility service simply
 notices the arrival at the launcher during the armed session and
@@ -193,8 +201,14 @@ intercepts after the game has actually been in the foreground,
 deliberately switching to another app or opening recents does not
 pull you back (and leaving recents to the home screen still
 intercepts), a forgotten session expires after 6 hours, and
-**long-pressing the return ball disarms the session** so Home goes
-to the real home screen. On by default; turn it off in round button
+**long-pressing the return ball** (visible on the grid during the
+session too) **disarms the session** and goes to the real home
+screen, as does *"Sair do modo console portátil"* ("Leave portable
+console mode") in the round-button menu/Settings while a session
+is active, or turning the switch off. Giving up on one launcher
+arrival (every return route blocked) no longer disarms either: a
+short cooldown starts and the session stays active for the next
+Home. On by default; turn it off in round button
 → *"Configurações"* (Settings) → *"Modo console portátil ao abrir
 jogo"* ("Portable console mode when opening a game"). It needs the
 same accessibility service, and opening a game with that service
