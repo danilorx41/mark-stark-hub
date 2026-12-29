@@ -1,11 +1,47 @@
 # M.A.R.K — PC (Windows)
 
-Desktop version of M.A.R.K — Stark Hub, built with Electron. A single-file
-portable executable: click and it opens, no installation.
+Desktop version of M.A.R.K — Stark Hub, built with Electron. Recommended:
+the **installer** (`M.A.R.K-Setup.exe`) — assisted setup, per user, desktop
+and Start Menu shortcuts, uninstaller, every DLL in place. A single-file
+portable executable (`M.A.R.K.exe`) is also available.
 
-- Version 1.2.0 · Electron 33
+- Version 1.3.0 · Electron 33
 
 See the [main README](../README.md) for features, privacy and limitations.
+
+## Installer and DLLs (v1.3.0)
+
+A friend's PC reported a missing DLL with the portable build, so M.A.R.K now
+ships a proper installer. Checking the real imports of the executable and of
+every bundled DLL: M.A.R.K only imports guaranteed Windows 10/11 system DLLs
+plus its own Electron DLLs (`d3dcompiler_47.dll`, `ffmpeg.dll`, `libEGL.dll`,
+`libGLESv2.dll`, `vk_swiftshader.dll`, `vulkan-1.dll`) — it does not import
+the Visual C++ runtime. The portable single file extracts those DLLs to a
+temporary folder on every launch, which antivirus/temp-folder policies can
+block; the installer keeps them permanently in the install folder.
+
+- `M.A.R.K-Setup.exe` — assisted NSIS installer, installs per user into
+  `%LOCALAPPDATA%\Programs\M.A.R.K` with no admin rights, creates desktop
+  and Start Menu shortcuts and an uninstaller (Settings → Apps). Updating
+  over an existing install keeps your library and settings; uninstalling
+  removes only program files and shortcuts, never your data in AppData.
+- If the Microsoft Visual C++ v14 runtime (`vcruntime140.dll` /
+  `msvcp140.dll`, which many games and emulators need) is missing, the
+  installer offers to download the official **Microsoft Visual C++
+  Redistributable x64** straight from Microsoft
+  (`https://aka.ms/vc14/vc_redist.x64.exe`) and run it — Windows may ask for
+  admin approval for that part only. Declining or being offline never blocks
+  M.A.R.K itself. The redistributable is not bundled because Microsoft's
+  license only allows redistribution by licensed Visual Studio users;
+  downloading it from the official source during setup is the right, legal
+  path. No DLLs from loose-DLL sites, ever.
+- `M.A.R.K.exe` — the portable single file, still available for whoever
+  prefers it. If it ever complains about a missing DLL on your PC, use the
+  installer.
+- Installed, data lives in AppData; portable, in `M.A.R.K-dados` next to the
+  `.exe`. Installing over a portable copy migrates that folder's data into
+  AppData once, without deleting the original. Console mode registers the
+  real installed executable for start-with-Windows.
 
 ## Universal emulator catalog (v1.2.0)
 
@@ -62,7 +98,9 @@ Prerequisite: Node.js.
 ```bash
 npm install
 npm start                                   # development
-npx electron-builder --win portable --x64   # builds dist/M.A.R.K.exe
+npm run dist:installer                      # builds dist/M.A.R.K-Setup.exe
+npm run dist:portable                       # builds dist/M.A.R.K.exe
+bash build/build-windows.sh                 # Linux, no Wine: installer + portable
 ```
 
 The `.exe` ships without a commercial signature, so SmartScreen warns you on
@@ -77,3 +115,7 @@ first launch: **More info → Run anyway**.
 - `renderer/` — cover art grid and animated splash screen
 - `assets/` — splash screen artwork and arc reactor icon
 - `afterPack.js` — applies the icon to the executable during the build
+- `build/installer.nsi` — assisted NSIS installer (per user, shortcuts,
+  uninstaller, Microsoft runtime check); `build/installer.nsh` — the same
+  runtime check for electron-builder's own NSIS target;
+  `build/build-windows.sh` — full Windows build on Linux without Wine

@@ -14,7 +14,7 @@ No ads, no account, no telemetry. Your data stays on your device.
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
 - 📱 **Android** (`android/`, v17) — a native Java app with no external libraries. It brings together installed apps, emulator games for **18 systems** (PSP, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
-- 🖥️ **PC / Windows** (`pc/`, v1.2.0) — a portable Electron app. It brings together Steam games, any `.exe`/shortcut and emulator games for **19 systems** — the same 18, plus **PS3** (via RPCS3).
+- 🖥️ **PC / Windows** (`pc/`, v1.3.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **19 systems** — the same 18, plus **PS3** (via RPCS3).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -163,7 +163,7 @@ The same 18, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.is
 > The binaries (APK and EXE) don't live in this repository — they're published as *releases* when available. You can also build from source, as below.
 
 - **Android:** download the APK from the release and install it. Since it's an app from outside the Play Store, Android/Play Protect may warn you — tap **Install anyway**. To launch GameHub games directly, enable *"Abertura automática do M.A.R.K"* (M.A.R.K automatic launching) when the app guides you (Settings → Accessibility → Installed apps → M.A.R.K → Turn on; on Samsung devices, you may need to *Allow restricted settings* in the app info first). And create each game's shortcut in GameHub once (*Add to desktop*), if it isn't on the home screen yet.
-- **Windows:** download `M.A.R.K.exe` from the release and double-click it — nothing gets installed. Since the executable has no commercial signature, SmartScreen will probably warn you on first launch: **More info → Run anyway**.
+- **Windows:** download `M.A.R.K-Setup.exe` from the release and run it — assisted installer, per user (no admin), desktop and Start Menu shortcuts, uninstaller, and every DLL in place. If the Microsoft Visual C++ runtime is missing, the installer offers to download the official redistributable straight from Microsoft. A portable single-file `M.A.R.K.exe` is also in the release for whoever prefers it. Since the executables have no commercial signature, SmartScreen will probably warn you on first launch: **More info → Run anyway**.
 
 ## How to build
 
@@ -192,7 +192,7 @@ Prerequisite: Node.js.
 cd pc
 npm install
 npm start                                   # runs in development mode
-npx electron-builder --win portable --x64   # builds the portable .exe in pc/dist/
+bash build/build-windows.sh                 # builds installer + portable .exe in pc/dist/ (Linux, no Wine)
 ```
 
 ## Honest limitations

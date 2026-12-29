@@ -7,14 +7,27 @@ const { MARK_CATALOG, markCatalogById, markCatalogByName } = require('./catalog'
 const detect = require('./detect');
 
 // ---------------------------------------------------------------- data
-// Portable: data next to the .exe when possible; otherwise AppData (userData).
+// Portable: data next to the .exe when possible. Installed: AppData
+// (userData), which the installer/uninstaller preserves. If someone installs
+// over a portable copy and an M.A.R.K-dados folder sits next to the installed
+// .exe, that data is copied once into AppData (the old folder is left alone),
+// so the library/settings survive the switch.
 function dataDir() {
   const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
   if (portableDir) {
     const dir = path.join(portableDir, 'M.A.R.K-dados');
     try { fs.mkdirSync(dir, { recursive: true }); return dir; } catch (e) { /* falls back to userData */ }
   }
-  return app.getPath('userData');
+  const userData = app.getPath('userData');
+  try {
+    const besideExe = path.join(path.dirname(process.execPath), 'M.A.R.K-dados', 'mark-dados.json');
+    const target = path.join(userData, 'mark-dados.json');
+    if (app.isPackaged && fs.existsSync(besideExe) && !fs.existsSync(target)) {
+      fs.mkdirSync(userData, { recursive: true });
+      fs.copyFileSync(besideExe, target);
+    }
+  } catch (e) { /* migration is a bonus; never keep the app from opening */ }
+  return userData;
 }
 let DATA_FILE = null;
 // items: games; emulators: [{systemId, system, exe}] (systemId null = old/custom)
