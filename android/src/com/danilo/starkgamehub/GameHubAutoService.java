@@ -74,6 +74,15 @@ import java.util.Set;
  * fades out when the game takes over the screen; failure/slowness
  * shows a message and a "Fechar" (Close) button; a long-press or Back
  * cancels.
+ * v18 (real test: screen badly fitted, a piece missing, and "doesn't
+ * know if it entered"): the window is the REAL screen size (not
+ * MATCH_PARENT, which can stop before the bars/cutout) and follows
+ * rotation; and success is no longer assumed when Play is tapped —
+ * a verification (GameEntryDetector) confirms entry by combining
+ * package, Play button/GameHub UI still visible, full-screen surface
+ * and the opened-game signature saved with the teach data. If it is
+ * still in GameHub it taps Play again; if it cannot confirm, it
+ * explains what was missing instead of faking it.
  * It does not read other apps and does not send
  * anything off the phone; paths and diagnostics stay on the device.
  */
@@ -197,8 +206,25 @@ public class GameHubAutoService extends AccessibilityService {
     private int passThroughCount = 0;
     private int passThroughGeneration = 0;
     private long loadingHoldUntil = 0L;
-    private long loadingSparseSince = 0L;
-    private long loadingLauncherSince = 0L;
+    // Entry verification (v18): after the automation taps
+    // Play/shortcut, confirm the game took over before removing it.
+    private static final long VERIFY_TIMEOUT_MS = 30000L;
+    private final GameEntryDetector entryDetector = new GameEntryDetector();
+    private GameEntryDetector.SavedSignature entrySignature = null;
+    private boolean verifyingEntry = false;
+    private long verifyStartedAt = 0L;
+    private int verifyRetries = 0;
+    private long verifyLastRetryAt = 0L;
+    private long verifyLauncherSince = 0L;
+    private String verifyLastReason = "";
+    private String verifyLastSnapshot = "";
+    // Opened-game signature capture at the end of teaching (v18).
+    private String captureSigName = "";
+    private String captureSigAppId = "";
+    private long captureSigUntil = 0L;
+    private final Runnable captureSigPoll = new Runnable() {
+        @Override public void run() { pollCaptureSignature(); }
+    };
     private final Runnable loadingSoftTimeout = new Runnable() {
         @Override public void run() { onLoadingSoftTimeout(); }
     };
@@ -278,6 +304,8 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean teachGestureCancelled = false;
     private String previousLearnedByApp = null;
     private String previousLearnedByName = null;
+    private String previousEntryByApp = null;
+    private String previousEntryByName = null;
     private boolean teachSnapshotTaken = false;
 
     private static class LearnedStep {
@@ -412,7 +440,22 @@ public class GameHubAutoService extends AccessibilityService {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove(learnedKey(gameName, steamAppId))
                 .remove(learnedNameKey(gameName))
+                .remove(entryKey(gameName, steamAppId))
+                .remove(entryNameKey(gameName))
                 .apply();
+    }
+
+    // Opened-game screen signature (v18), saved with the teach data:
+    // how the screen looked once the game had already entered.
+    private static String entryKey(String gameName, String steamAppId) {
+        if (steamAppId != null && !steamAppId.trim().isEmpty()) {
+            return "entry_sig_app_" + steamAppId.trim();
+        }
+        return "entry_sig_name_" + normalize(gameName).replace(' ', '_');
+    }
+
+    private static String entryNameKey(String gameName) {
+        return "entry_sig_name_" + normalize(gameName).replace(' ', '_');
     }
 
     private static String homeLearnedKey(String gameName, String steamAppId) {
@@ -440,6 +483,8 @@ public class GameHubAutoService extends AccessibilityService {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove(homeLearnedKey(gameName, steamAppId))
                 .remove(homeLearnedNameKey(gameName))
+                .remove(entryKey(gameName, steamAppId))
+                .remove(entryNameKey(gameName))
                 .apply();
     }
 
@@ -546,6 +591,13 @@ public class GameHubAutoService extends AccessibilityService {
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;
         String eventPkg = pkgCs.toString();
+        if (verifyingEntry) {
+            // Verifying entry: a new event means check now, without
+            // letting the automation declare success again.
+            handler.removeCallbacks(loadingHoldPoll);
+            handler.postDelayed(loadingHoldPoll, 150L);
+            return;
+        }
         boolean isTarget = targetPackages.contains(eventPkg);
         boolean isLauncher = isLauncherPackage(eventPkg);
         if (MODE_AUTO.equals(pendingMode)) {
@@ -718,6 +770,7 @@ public class GameHubAutoService extends AccessibilityService {
             deadline = until;
             loadedUntil = until;
             resetAttempt();
+            entrySignature = loadEntrySignature(pendingName, pendingAppId);
             loadLearnedSteps();
             loadHomeSteps();
             if (MODE_TEACH.equals(pendingMode)) {
@@ -801,6 +854,14 @@ public class GameHubAutoService extends AccessibilityService {
         chainSignatureBeforePlay = "";
         chainLearnedPlayTried = false;
         chainScreenLogged = false;
+        verifyingEntry = false;
+        verifyStartedAt = 0L;
+        verifyRetries = 0;
+        verifyLastRetryAt = 0L;
+        verifyLauncherSince = 0L;
+        verifyLastReason = "";
+        verifyLastSnapshot = "";
+        entryDetector.reset();
         removeTeachOverlay();
         teachCaptureArmed = false;
         teachWaitingChoice = false;
@@ -818,6 +879,10 @@ public class GameHubAutoService extends AccessibilityService {
             previousLearnedByName = prefs.getString(
                     teachHome ? homeLearnedNameKey(pendingName)
                             : learnedNameKey(pendingName), "");
+            previousEntryByApp = prefs.getString(
+                    entryKey(pendingName, pendingAppId), "");
+            previousEntryByName = prefs.getString(
+                    entryNameKey(pendingName), "");
             teachSnapshotTaken = true;
         }
         recording.clear();
@@ -926,6 +991,7 @@ public class GameHubAutoService extends AccessibilityService {
                 loadingPassThroughLogged = false;
                 loadingView.setGameName(pendingName);
                 loadingState = LOADING_ACTIVE;
+                resizeLoadingToRealScreen();
                 setLoadingTouchable(true);
                 startLoadingTimers();
                 diagTimed("Tela de carregamento reaproveitada para \""
@@ -948,9 +1014,14 @@ public class GameHubAutoService extends AccessibilityService {
                         });
             }
             loadingView.setGameName(pendingName);
+            // v18: REAL screen size, not MATCH_PARENT. With
+            // MATCH_PARENT the window can stop before the navigation
+            // bar/cutout and leave a piece of the scramble showing at
+            // the edge (what the user saw). Origin (0,0) + real size +
+            // cutout allowed = full coverage.
+            Point real = realScreenSize();
             loadingLp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
+                    real.x, real.y,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -959,6 +1030,11 @@ public class GameHubAutoService extends AccessibilityService {
             loadingLp.gravity = Gravity.TOP | Gravity.START;
             loadingLp.x = 0;
             loadingLp.y = 0;
+            if (Build.VERSION.SDK_INT >= 28) {
+                loadingLp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams
+                                .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
             loadingView.setAlpha(0f);
             wm.addView(loadingView, loadingLp);
             loadingShown = true;
@@ -970,7 +1046,8 @@ public class GameHubAutoService extends AccessibilityService {
             loadingView.animate().alpha(1f).setDuration(280L).start();
             startLoadingTimers();
             diagTimed("Tela de carregamento aberta sobre a abertura "
-                    + "automática.");
+                    + "automática (" + real.x + "x" + real.y
+                    + ", tamanho real da tela).");
             return true;
         } catch (Exception e) {
             loadingShown = false;
@@ -1033,101 +1110,380 @@ public class GameHubAutoService extends AccessibilityService {
                 + "continua por baixo até o teto dela).");
     }
 
+    // ------------------------------------------ entry verification
+
     /**
-     * Success: hold the screen until the game takes over (another app's
-     * window, or the game surface inside GameHub itself), with a cap
-     * of ~10s, then leave with a fade. If the person returns to
-     * M.A.R.K/the launcher, it leaves too.
+     * The automation did its part (tapped the shortcut/Play or left
+     * GameHub). Now CONFIRM entry instead of assuming it: the calm
+     * screen stays until GameEntryDetector confirms, taps Play again
+     * if still in GameHub, or explains what was missing.
+     * Returns false if there is no loading screen (then it ends as
+     * before, without visual verification).
      */
-    private void beginLoadingHold() {
-        if (!loadingShown) return;
+    private boolean beginEntryVerification() {
+        if (!loadingShown) return false;
         cancelLoadingTimers();
         loadingState = LOADING_HOLD;
         loadingSoftFailed = false;
-        // If it had already become the slowness message, restore the calm look.
         if (loadingView != null && loadingView.isFailed()) {
             loadingView.setGameName(loadingForName);
         }
-        loadingHoldUntil = System.currentTimeMillis()
-                + LOADING_HOLD_MAX_MS;
-        loadingSparseSince = 0L;
-        loadingLauncherSince = 0L;
+        verifyingEntry = true;
+        verifyStartedAt = System.currentTimeMillis();
+        verifyRetries = 0;
+        verifyLastRetryAt = 0L;
+        verifyLauncherSince = 0L;
+        verifyLastReason = "";
+        verifyLastSnapshot = "";
+        entryDetector.reset();
+        if (entrySignature == null) {
+            entrySignature = loadEntrySignature(pendingName, pendingAppId);
+        }
+        // The pending attempt stays alive during verification (so it can
+        // tap Play again and save the signature); its deadline becomes
+        // the verification deadline.
+        // Pending deadline a bit past the verification one, so
+        // loadPending does not expire the attempt mid-check.
+        deadline = verifyStartedAt + VERIFY_TIMEOUT_MS + 15000L;
+        loadedUntil = deadline;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(KEY_UNTIL, deadline).apply();
+        loadingHoldUntil = verifyStartedAt + VERIFY_TIMEOUT_MS;
         handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
         handler.postDelayed(loadingHoldPoll, 300L);
-        diagTimed("Tela de carregamento segurando até o jogo assumir "
-                + "a tela (teto de " + (LOADING_HOLD_MAX_MS / 1000)
-                + "s).");
+        diagTimed("Verificando se entrou no jogo (assinatura do ensino: "
+                + (entrySignature != null && !entrySignature.isEmpty()
+                        ? "presente, pacote " + entrySignature.pkg
+                        : "ainda não há — vou salvar quando confirmar")
+                + ").");
+        return true;
     }
 
     private void pollLoadingHold() {
-        if (!loadingShown || loadingState != LOADING_HOLD) return;
+        if (!loadingShown || loadingState != LOADING_HOLD
+                || !verifyingEntry) return;
         long now = System.currentTimeMillis();
+        GameEntryDetector.Snapshot snap = snapshotForeground();
+        GameEntryDetector.Result result = entryDetector.evaluate(
+                snap, entrySignature, true, homeTapped);
+        String summary = snap.pkg + " · " + snap.nodeCount + " nós · "
+                + Math.round(snap.coverage * 100) + "% da tela"
+                + (snap.landscape ? " · deitado" : " · em pé")
+                + (snap.playVisible ? " · Jogar visível" : "")
+                + (snap.gameHubUi ? " · interface do GameHub" : "");
+        if (!summary.equals(verifyLastSnapshot)
+                || !result.reason.equals(verifyLastReason)) {
+            verifyLastSnapshot = summary;
+            verifyLastReason = result.reason;
+            diagTimed("Verificação: " + summary + " → " + result.verdict
+                    + " (" + result.reason + ").");
+        }
+
+        switch (result.verdict) {
+            case ENTERED_CONFIRMED: {
+                diagTimed("Entrou confirmado: " + result.reason + ".");
+                if (GameEntryDetector.worthSaving(snap)) {
+                    saveEntrySignature(pendingName, pendingAppId, snap,
+                            "confirmação automática");
+                }
+                verifyingEntry = false;
+                hideLoading(550L);
+                clearAttemptState();
+                return;
+            }
+            case BACK_TO_LAUNCHER: {
+                if (snap.self) {
+                    diagTimed("Voltou ao M.A.R.K antes de confirmar; "
+                            + "tela de carregamento saiu.");
+                    verifyingEntry = false;
+                    hideLoading(400L);
+                    clearAttemptState();
+                    return;
+                }
+                if (verifyLauncherSince == 0L) verifyLauncherSince = now;
+                if (now - verifyLauncherSince >= 1800L) {
+                    failVerification("Voltou para a tela inicial.",
+                            "O jogo não assumiu. Volte ao M.A.R.K "
+                                    + "para ensinar.");
+                    return;
+                }
+                break;
+            }
+            case STILL_GAMEHUB: {
+                verifyLauncherSince = 0L;
+                long elapsed = now - verifyStartedAt;
+                boolean retryDue = verifyRetries < 2
+                        && elapsed >= 3000L
+                        && now - verifyLastRetryAt >= 3000L;
+                if (retryDue && snap.playVisible && tapPlayAgain()) {
+                    verifyRetries++;
+                    verifyLastRetryAt = now;
+                    entryDetector.reset();
+                    diagTimed("Continuava no GameHub com Jogar visível; "
+                            + "toquei em Jogar de novo (" + verifyRetries
+                            + "/2) e sigo verificando.");
+                    break;
+                }
+                if (retryDue && !snap.playVisible && elapsed >= 6000L
+                        && tapGameAgain()) {
+                    verifyRetries++;
+                    verifyLastRetryAt = now;
+                    entryDetector.reset();
+                    diagTimed("Continuava na interface do GameHub sem "
+                            + "Jogar; toquei no jogo de novo ("
+                            + verifyRetries + "/2).");
+                    break;
+                }
+                if (elapsed >= 14000L && verifyRetries >= 2) {
+                    failVerification("Não entrou no jogo.",
+                            "Toquei em Jogar, mas o GameHub "
+                                    + "continuou na tela.");
+                    return;
+                }
+                break;
+            }
+            default:
+                verifyLauncherSince = 0L;
+                break;
+        }
+
         if (now >= loadingHoldUntil) {
-            diagTimed("Tela de carregamento saiu pelo teto depois do "
-                    + "sucesso; o que estiver por baixo assume.");
-            hideLoading(600L);
+            failVerification("Não confirmei a entrada.",
+                    "Se o jogo abriu, segure a tela para sair. "
+                            + "Detalhe no diagnóstico.");
             return;
         }
-        AccessibilityNodeInfo root = foregroundRoot();
-        String fgPkg = "";
-        int visited = -1;
-        if (root != null) {
-            CharSequence cs = root.getPackageName();
-            fgPkg = cs != null ? cs.toString() : "";
-            String sig = signatureOfRoot(root);
-            int colon = sig.lastIndexOf(':');
-            if (colon >= 0) {
-                try {
-                    visited = Integer.parseInt(sig.substring(colon + 1));
-                } catch (Exception ignored) {
-                }
-            }
+        handler.postDelayed(loadingHoldPoll, 320L);
+    }
+
+    /** Falha explicada na própria tela, com oferta de ensinar. */
+    private void failVerification(String title, String sub) {
+        diagTimed("Verificação falhou: " + title + " " + sub);
+        String name = pendingName;
+        String appId = pendingAppId;
+        String pkg = targetPackageOrder.isEmpty()
+                ? "com.xiaoji.egggame" : targetPackageOrder.get(0);
+        verifyingEntry = false;
+        if (name != null && !name.isEmpty()) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_OFFER_NAME, name)
+                    .putString(KEY_OFFER_APP_ID, appId != null ? appId : "")
+                    .putString(KEY_OFFER_PKG, pkg)
+                    .putLong(KEY_OFFER_AT, System.currentTimeMillis())
+                    .apply();
+        }
+        showLoadingFailedCustom(title, sub);
+        clearAttemptState();
+    }
+
+    /** Toca em Jogar de novo (verificação: continuava no GameHub). */
+    private boolean tapPlayAgain() {
+        AccessibilityNodeInfo root = targetRoot();
+        if (root == null) return false;
+        List<AccessibilityNodeInfo> nodes = collectLimited(root, 900);
+        try {
+            NodeMatch play = findPlayButton(nodes);
+            return play != null && tap(play.node);
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) recycle(node);
             recycle(root);
         }
-        if (fgPkg.equals(getPackageName())) {
-            diagTimed("Voltou ao M.A.R.K; tela de carregamento saiu.");
-            hideLoading(400L);
+    }
+
+    /** Toca no jogo de novo (verificação: biblioteca/detalhe sem Jogar). */
+    private boolean tapGameAgain() {
+        AccessibilityNodeInfo root = targetRoot();
+        if (root == null) return false;
+        List<AccessibilityNodeInfo> nodes = collectLimited(root, 900);
+        try {
+            NodeMatch game = findGame(nodes);
+            return game != null && game.score >= 74 && tap(game.node);
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) recycle(node);
+            recycle(root);
+        }
+    }
+
+    /** Foto da janela em primeiro plano para o detector. */
+    private GameEntryDetector.Snapshot snapshotForeground() {
+        GameEntryDetector.Snapshot snap = new GameEntryDetector.Snapshot();
+        Point real = realScreenSize();
+        snap.landscape = real.x > real.y;
+        AccessibilityNodeInfo root = foregroundRoot();
+        if (root == null) return snap;
+        try {
+            CharSequence cs = root.getPackageName();
+            snap.pkg = cs != null ? cs.toString() : "";
+            snap.targetPkg = targetPackages.contains(snap.pkg);
+            snap.launcher = isLauncherPackage(snap.pkg);
+            snap.self = snap.pkg.equals(getPackageName());
+            snap.systemUi = snap.pkg.equals("com.android.systemui");
+            snap.className = textOf(root.getClassName());
+            Rect bounds = new Rect();
+            root.getBoundsInScreen(bounds);
+            long screenArea = (long) real.x * real.y;
+            if (screenArea > 0 && bounds.width() > 0
+                    && bounds.height() > 0) {
+                snap.coverage = Math.min(1f,
+                        (float) ((long) bounds.width() * bounds.height())
+                                / screenArea);
+            }
+            List<AccessibilityNodeInfo> nodes = collectLimited(root, 900);
+            try {
+                snap.nodeCount = nodes.size();
+                snap.playVisible = findPlayButton(nodes) != null;
+                snap.installVisible = findInstallButton(nodes) != null;
+                boolean detail = looksLikeDetailScreen(nodes);
+                boolean tab = false;
+                for (AccessibilityNodeInfo node : nodes) {
+                    String label = normalize(textOf(node.getText()) + " "
+                            + textOf(node.getContentDescription()));
+                    if (label.isEmpty()) continue;
+                    if (isTabLabel(label) || label.equals("gamehub")) {
+                        tab = true;
+                    }
+                    if (label.length() >= 2 && label.length() <= 60
+                            && snap.labels.size() < 48) {
+                        snap.labels.add(label);
+                    }
+                }
+                snap.gameHubUi = detail || tab
+                        || (snap.targetPkg && snap.nodeCount > 40
+                                && (snap.playVisible
+                                        || snap.installVisible));
+            } finally {
+                for (AccessibilityNodeInfo node : nodes) recycle(node);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            recycle(root);
+        }
+        return snap;
+    }
+
+    private List<AccessibilityNodeInfo> collectLimited(
+            AccessibilityNodeInfo root, int limit) {
+        List<AccessibilityNodeInfo> out = new ArrayList<AccessibilityNodeInfo>();
+        ArrayDeque<AccessibilityNodeInfo> queue =
+                new ArrayDeque<AccessibilityNodeInfo>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        while (!queue.isEmpty() && out.size() < limit) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            out.add(node);
+            int count = node.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) queue.add(child);
+            }
+        }
+        while (!queue.isEmpty()) recycle(queue.poll());
+        return out;
+    }
+
+    // ---------------- opened-game signature (teach save)
+
+    private GameEntryDetector.SavedSignature loadEntrySignature(
+            String name, String appId) {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            String json = prefs.getString(entryKey(name, appId), "");
+            if (json == null || json.isEmpty()) {
+                json = prefs.getString(entryNameKey(name), "");
+            }
+            if (json == null || json.isEmpty()) return null;
+            JSONObject o = new JSONObject(json);
+            GameEntryDetector.SavedSignature sig =
+                    new GameEntryDetector.SavedSignature();
+            sig.pkg = o.optString("pkg", "");
+            sig.nodeCount = o.optInt("nodes", -1);
+            sig.landscape = o.optBoolean("landscape", false);
+            sig.coverage = (float) o.optDouble("coverage", 0);
+            sig.className = o.optString("class", "");
+            JSONArray labels = o.optJSONArray("labels");
+            if (labels != null) {
+                for (int i = 0; i < labels.length() && i < 48; i++) {
+                    sig.labels.add(labels.optString(i, ""));
+                }
+            }
+            return sig.isEmpty() ? null : sig;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveEntrySignature(String name, String appId,
+                                    GameEntryDetector.Snapshot snap,
+                                    String source) {
+        if (name == null || name.isEmpty() || snap == null) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("pkg", snap.pkg);
+            o.put("nodes", snap.nodeCount);
+            o.put("landscape", snap.landscape);
+            o.put("coverage", snap.coverage);
+            o.put("class", snap.className);
+            JSONArray labels = new JSONArray();
+            for (String label : snap.labels) labels.put(label);
+            o.put("labels", labels);
+            o.put("at", System.currentTimeMillis());
+            String json = o.toString();
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(entryKey(name, appId), json)
+                    .putString(entryNameKey(name), json)
+                    .apply();
+            entrySignature = GameEntryDetector.SavedSignature.from(snap);
+            diagTimed("Assinatura do jogo aberto salva (" + source
+                    + "): pacote " + snap.pkg + ", " + snap.nodeCount
+                    + " nós, " + (snap.landscape ? "deitado" : "em pé")
+                    + ", " + snap.labels.size() + " texto(s). "
+                    + "Nas próximas aberturas ela confirma a entrada.");
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * At the end of teaching, wait for the game to take over and
+     * save its screen signature with the learned path. If the final
+     * screen is still the GameHub UI, save nothing (a wrong
+     * signature would confirm false entries later).
+     */
+    private void startCaptureSignature(String name, String appId) {
+        if (name == null || name.isEmpty()) return;
+        captureSigName = name;
+        captureSigAppId = appId != null ? appId : "";
+        captureSigUntil = System.currentTimeMillis() + 15000L;
+        handler.removeCallbacks(captureSigPoll);
+        handler.postDelayed(captureSigPoll, 600L);
+        diagTimed("Ensino: aguardando o jogo assumir para salvar a "
+                + "assinatura da tela dele.");
+    }
+
+    private void pollCaptureSignature() {
+        if (captureSigName.isEmpty()) return;
+        if (!pendingName.isEmpty()
+                && !pendingName.equals(captureSigName)) {
+            captureSigName = "";
             return;
         }
-        boolean foreign = !fgPkg.isEmpty()
-                && !targetPackages.contains(fgPkg)
-                && !isLauncherPackage(fgPkg)
-                && !fgPkg.equals("com.android.systemui");
-        if (foreign) {
-            diagTimed("Jogo assumiu a tela (" + fgPkg
-                    + "); tela de carregamento saindo com fade.");
-            handler.postDelayed(new Runnable() {
-                @Override public void run() { hideLoading(500L); }
-            }, 250L);
+        GameEntryDetector.Snapshot snap = snapshotForeground();
+        if (GameEntryDetector.worthSaving(snap)) {
+            String name = captureSigName;
+            String appId = captureSigAppId;
+            captureSigName = "";
+            saveEntrySignature(name, appId, snap, "ensino");
             return;
         }
-        if (isLauncherPackage(fgPkg)) {
-            if (loadingLauncherSince == 0L) loadingLauncherSince = now;
-            if (now - loadingLauncherSince >= 1500L) {
-                diagTimed("Tela inicial em primeiro plano depois do "
-                        + "sucesso; tela de carregamento saiu.");
-                hideLoading(400L);
-                return;
-            }
-        } else {
-            loadingLauncherSince = 0L;
+        if (System.currentTimeMillis() >= captureSigUntil) {
+            diagTimed("Ensino: assinatura não salva — a tela final era "
+                    + snap.pkg + " (" + snap.nodeCount + " nós"
+                    + (snap.playVisible ? ", Jogar visível" : "")
+                    + "), ainda não era o jogo aberto. Ela será salva "
+                    + "na primeira abertura confirmada.");
+            captureSigName = "";
+            return;
         }
-        // The game may open inside GameHub's own package: then the
-        // window becomes a surface with almost no accessible nodes.
-        if (targetPackages.contains(fgPkg) && visited >= 0
-                && visited <= 4) {
-            if (loadingSparseSince == 0L) loadingSparseSince = now;
-            if (now - loadingSparseSince >= 700L) {
-                diagTimed("Janela do GameHub virou superfície do jogo "
-                        + "(" + visited + " nós); tela de carregamento "
-                        + "saindo com fade.");
-                hideLoading(500L);
-                return;
-            }
-        } else {
-            loadingSparseSince = 0L;
-        }
-        handler.postDelayed(loadingHoldPoll, 350L);
+        handler.postDelayed(captureSigPoll, 700L);
     }
 
     /**
@@ -1160,9 +1516,24 @@ public class GameHubAutoService extends AccessibilityService {
         return true;
     }
 
+    /** Falha com título/subtítulo próprios (verificação de entrada). */
+    private boolean showLoadingFailedCustom(String title, String sub) {
+        if (!loadingShown && !showLoading()) return false;
+        cancelLoadingTimers();
+        loadingState = LOADING_FAILED;
+        loadingSoftFailed = false;
+        loadingView.setFailed(title, sub);
+        handler.postDelayed(loadingWatchdog, LOADING_WATCHDOG_MS);
+        handler.postDelayed(loadingFailedDismiss,
+                LOADING_FAILED_DISMISS_MS);
+        diagTimed("Tela de carregamento mostrando: " + title);
+        return true;
+    }
+
     /** Long-press or Back: cancels the pending automation and leaves. */
     private void cancelLoadingByUser() {
         if (!loadingShown || loadingState == LOADING_DISMISSING) return;
+        verifyingEntry = false;
         boolean wasPending = !pendingName.isEmpty()
                 && MODE_AUTO.equals(pendingMode);
         diagTimed("Tela de carregamento cancelada pelo usuário"
@@ -1202,6 +1573,7 @@ public class GameHubAutoService extends AccessibilityService {
 
     /** Remove right away, no fade (teaching, service turning off). */
     private void removeLoadingNow() {
+        verifyingEntry = false;
         cancelLoadingTimers();
         loadingShown = false;
         loadingState = LOADING_NONE;
@@ -1228,6 +1600,55 @@ public class GameHubAutoService extends AccessibilityService {
     private void removeLoadingUnlessHolding() {
         if (loadingShown && loadingState == LOADING_ACTIVE) {
             hideLoading(250L);
+        }
+    }
+
+    /**
+     * Refits the window to the current real screen size. Called when
+     * reusing the screen and on every rotation: without this,
+     * rotating to landscape mid-opening left a piece uncovered.
+     */
+    private void resizeLoadingToRealScreen() {
+        if (!loadingShown || loadingView == null || loadingLp == null) {
+            return;
+        }
+        Point real = realScreenSize();
+        if (real.x <= 0 || real.y <= 0) return;
+        if (loadingLp.width == real.x && loadingLp.height == real.y) {
+            loadingView.requestLayout();
+            loadingView.invalidate();
+            return;
+        }
+        loadingLp.width = real.x;
+        loadingLp.height = real.y;
+        loadingLp.x = 0;
+        loadingLp.y = 0;
+        WindowManager wm = windowManager();
+        if (wm != null) {
+            try {
+                wm.updateViewLayout(loadingView, loadingLp);
+            } catch (Exception ignored) {
+            }
+        }
+        loadingView.requestLayout();
+        loadingView.invalidate();
+        diagTimed("Tela de carregamento reencaixada para " + real.x
+                + "x" + real.y + " (rotação/tamanho real).");
+    }
+
+    @Override
+    public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (loadingShown) {
+            // Rotation settles in moments; check now and again shortly
+            // after, once the real size is the new one.
+            resizeLoadingToRealScreen();
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    resizeLoadingToRealScreen();
+                }
+            }, 250L);
         }
     }
 
@@ -1300,6 +1721,7 @@ public class GameHubAutoService extends AccessibilityService {
     // ------------------------------------------------------------ end
 
     private void clearAttemptState() {
+        verifyingEntry = false;
         pendingName = "";
         pendingAppId = "";
         pendingNormalized = "";
@@ -1318,18 +1740,18 @@ public class GameHubAutoService extends AccessibilityService {
                 ? "com.xiaoji.egggame" : targetPackageOrder.get(0);
         diagTimed(success
                 ? (chainPlayTaps > 0
-                        ? "Resultado: atalho abriu o GameHub e o Stark "
+                        ? "Automação: atalho abriu o GameHub e o Stark "
                                 + "tocou em Jogar (" + chainPlayTaps
-                                + " vez(es)). O jogo deve iniciar."
+                                + " vez(es)). Verificando a entrada."
                         : chainFromShortcut
-                                ? "Resultado: saiu do GameHub depois do "
-                                        + "atalho; jogo abrindo/carregando."
+                                ? "Automação: saiu do GameHub depois do "
+                                        + "atalho. Verificando a entrada."
                                 : homeTapped
-                                        ? "Resultado: tocou no atalho da "
-                                                + "tela inicial. O jogo "
-                                                + "deve abrir."
-                                        : "Resultado: tocou em Jogar. "
-                                                + "O jogo deve abrir.")
+                                        ? "Automação: tocou no atalho da "
+                                                + "tela inicial. "
+                                                + "Verificando a entrada."
+                                        : "Automação: tocou em Jogar. "
+                                                + "Verificando a entrada.")
                 : "Resultado: não abriu sozinho (" + reason + ").");
         if (!success && name != null && !name.isEmpty()) {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -1351,8 +1773,11 @@ public class GameHubAutoService extends AccessibilityService {
                 Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show();
             }
         } else if (success) {
-            // Hold the calm screen until the game takes over (or the cap).
-            beginLoadingHold();
+            // v18: do not assume success. The calm screen stays and the
+            // verification confirms entry (or taps Play again, or explains
+            // what was missing). The attempt stays alive until the
+            // verification decides.
+            if (beginEntryVerification()) return;
         }
         clearAttemptState();
     }
@@ -1389,6 +1814,12 @@ public class GameHubAutoService extends AccessibilityService {
                         (saved ? "ok:" : "fail:") + name)
                 .putLong(KEY_TEACH_RESULT_AT, System.currentTimeMillis())
                 .apply();
+        if (keep && saved) {
+            // Attach to the teach save the opened-game screen signature
+            // (the user's suggestion): it confirms entry on the next
+            // automatic openings.
+            startCaptureSignature(name, pendingAppId);
+        }
         Toast.makeText(this, saved
                         ? (teachHome
                                 ? "Atalho de \"" + name + "\" aprendido. "
@@ -1434,6 +1865,18 @@ public class GameHubAutoService extends AccessibilityService {
             editor.remove(keyName);
         } else {
             editor.putString(keyName, previousLearnedByName);
+        }
+        if (previousEntryByApp == null || previousEntryByApp.isEmpty()) {
+            editor.remove(entryKey(pendingName, pendingAppId));
+        } else {
+            editor.putString(entryKey(pendingName, pendingAppId),
+                    previousEntryByApp);
+        }
+        if (previousEntryByName == null || previousEntryByName.isEmpty()) {
+            editor.remove(entryNameKey(pendingName));
+        } else {
+            editor.putString(entryNameKey(pendingName),
+                    previousEntryByName);
         }
         editor.apply();
     }
@@ -2383,6 +2826,12 @@ public class GameHubAutoService extends AccessibilityService {
             diagStart();
             teachTick();
             scheduleCheck(300L);
+            return;
+        }
+        if (verifyingEntry) {
+            // Quem manda agora é a entry verification.
+            handler.removeCallbacks(loadingHoldPoll);
+            handler.postDelayed(loadingHoldPoll, 200L);
             return;
         }
         checking = true;

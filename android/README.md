@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · version 17.0 (versionCode 17)
+- Package: `com.danilo.starkgamehub` · version 18.0 (versionCode 18)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -48,14 +48,22 @@ PicoDrive only**. M.A.R.K provides no ROMs, BIOS or keys.
   the manual Samsung/stock-Android path. In console mode, GameHub
   games open from inside GameHub (with an on-screen notice), since
   their shortcut isn't on M.A.R.K's grid.
-- **Calm loading screen:** during the automatic GameHub opening, an
-  opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window covers the
-  whole route — black-and-white artwork breathing, reactor pulsing,
+- **Calm loading screen (rebuilt in v18):** during the automatic
+  GameHub opening, an opaque, non-focusable
+  `TYPE_ACCESSIBILITY_OVERLAY` window covers the whole route —
+  black-and-white artwork breathing, reactor pulsing,
   *"Abrindo {jogo}…"* ("Opening {game}…") — while the automation
   clicks underneath (fallback gestures make the window non-touchable
-  only for the gesture's instant). It fades out when the game takes
-  over; failure/slowness shows a message + *"Fechar"* ("Close");
-  long-press or Back cancels.
+  only for the gesture's instant). The window is the **real screen
+  size** (not `MATCH_PARENT`) and refits on rotation, with geometry
+  from `LoadingLayout` (overscan backdrop, whole uncropped artwork,
+  centered art+text group). Tapping Play is not assumed success:
+  `GameEntryDetector` **verifies entry** (foreground package, Play
+  button/GameHub UI still visible, sparse full-screen surface,
+  sustained signal, and the opened-game signature saved with the
+  teach data), taps Play again if still in GameHub, and otherwise
+  explains what was missing with a *"Fechar"* ("Close") button.
+  Long-press or Back cancels.
 
 ## Building
 
@@ -75,7 +83,7 @@ export MARK_KS_PASS='your-password'
 - `src/com/danilo/starkgamehub/MainActivity.java` — grid, library, menus, launching
 - `src/com/danilo/starkgamehub/Catalog.java` — universal system/emulator catalog and detection
 - `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode)
-- `src/com/danilo/starkgamehub/LoadingView.java` — calm loading screen over the automatic GameHub opening
+- `src/com/danilo/starkgamehub/LoadingView.java` + `LoadingLayout.java` + `GameEntryDetector.java` — calm loading screen over the automatic GameHub opening
 - `src/com/danilo/starkgamehub/SplashView.java` — animated diagonal-doors splash screen
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item
