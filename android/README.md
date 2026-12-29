@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · version 20.0 (versionCode 20)
+- Package: `com.danilo.starkgamehub` · version 22.0 (versionCode 22)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -40,7 +40,7 @@ no RetroArch fallback** on Android (no reliable ARM core); **32X is
 RetroArch + PicoDrive only**. M.A.R.K provides no ROMs, BIOS, keys or
 firmware.
 
-## Console mode + calm loading screen (v17, rebuilt v18/v19/v20, simplified v21)
+## Console mode + calm loading screen (v17, rebuilt v18/v19/v20, simplified v21, hardened v22)
 
 - **Console mode (home screen):** round button → *"Modo console (tela
   inicial)"* ("Console mode (home screen)") makes M.A.R.K the home
@@ -90,6 +90,13 @@ firmware.
   GameHub enters the foreground, while automation continues behind
   it until Play; no entry verification and no hanging, with a short
   failure timeout (Close/Copy diagnostic) if GameHub never enters.
+  **v22 hardens that exit** with simple redundant signals — GameHub
+  window-state event, a 400 ms periodic foreground check, and the
+  shortcut chain — and the diagnostic names the signal that fired.
+  It also fixes v21 traps found by audit: the failure screen staying
+  stuck after GameHub entered, background content events dropping
+  the screen early, and covering an already-open GameHub when
+  connecting late; a 35 s absolute cap means it never stays stuck.
 - **Return ball (v21):** a small discreet ball over the Android
   game/emulator/GameHub session opened from M.A.R.K. Tap returns
   straight to the grid without killing the game; long-press hides
@@ -97,7 +104,22 @@ firmware.
   never shows on the grid, home screen, system UI or other apps,
   works in console mode too, and can be turned off in Settings
   (*"Bolinha de retorno no jogo"*, on by default). Same
-  accessibility service, no new permission.
+  accessibility service, no new permission. Since v22, long-pressing
+  it also disarms the portable console session (the escape hatch).
+- **Portable console mode (v22):** opening an Android game/app (or
+  an emulator ROM / GameHub game) from M.A.R.K arms a session;
+  leaving the game to the Android home screen brings the M.A.R.K
+  grid forward at once (no recents, game kept in the background),
+  and reaching the grid disarms the session by itself. Android does
+  not allow silently swapping the default launcher, so this never
+  becomes the default launcher — the accessibility service only
+  intercepts the arrival at the launcher during the armed session.
+  Switching to another app or opening recents does not pull back,
+  permanent console mode intercepts nothing, attempts are capped
+  (no loop), a forgotten session expires after 6 hours, and
+  long-pressing the return ball disarms it. On by default; Settings
+  → *"Modo console portátil ao abrir jogo"* ("Portable console mode
+  when opening a game"). The copyable diagnostic logs the session.
 
 ## Building
 
@@ -119,6 +141,7 @@ export MARK_KS_PASS='your-password'
 - `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode)
 - `src/com/danilo/starkgamehub/LoadingView.java` + `LoadingLayout.java` + `GameEntryDetector.java` — calm loading screen over the automatic GameHub opening
 - `src/com/danilo/starkgamehub/ReturnBallPolicy.java` — pure rule for when the return ball may show
+- `src/com/danilo/starkgamehub/PortableConsolePolicy.java` — pure rule for the portable console session (arm, intercept the launcher, disarm on the grid)
 - `src/com/danilo/starkgamehub/SplashView.java` — animated diagonal-doors splash screen
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item

@@ -94,7 +94,7 @@ Both versions can become a **mini console** — optional, off by default, and al
 - **Coming back from a game** returns to the full-screen grid **without replaying the splash animation**.
 - **Turn it off:** uncheck the same option in the round button — *"✓ Modo console: ligado (desmarcar)"*. That removes M.A.R.K from Windows startup, leaves full screen and returns to a normal window.
 
-### Calm loading screen (Android, v17; rebuilt in v18/v19/v20, simplified in v21)
+### Calm loading screen (Android, v17; rebuilt in v18/v19/v20, simplified in v21, hardened in v22)
 
 While a GameHub game opens automatically, you no longer watch the scramble (home screen → shortcut → GameHub → Play). A **calm full-screen loading screen** covers the whole opening: the black-and-white Superior Iron Man artwork **breathing** slowly, the arc reactor **pulsing**, and *"Abrindo {jogo}…"* ("Opening {game}…") underneath — no frantic spinner. The automation reads and clicks **underneath** it (an opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window; node clicks don't go through touch, and for fallback gestures the window becomes non-touchable only for the instant of the gesture, without leaving the screen). A simple tap only shows the exit hint — **long-press or Back cancels** the opening (the service filters the Back key and only consumes it while this screen is open).
 
@@ -142,6 +142,22 @@ short timeout shows the failure with Close/Copy-diagnostic buttons,
 and the diagnostic records when GameHub entered and when the screen
 left.
 
+**Hardened in v22:** the simplified screen still misbehaved, so its
+exit got simple redundant signals instead of smarter detection — the
+GameHub **window-state event**, a **400 ms periodic foreground
+check** while the screen is active, and the shortcut chain itself —
+and the diagnostic now names exactly which signal made it leave.
+Auditing v21 found real traps: the soft-timeout failure screen
+stayed stuck even when GameHub entered right after (the exit only
+applied to the active state), a background content event from
+GameHub could drop the screen early or keep it from opening, and
+the screen could cover an already-open GameHub when it connected
+late. v22 leaves from any visible state, only window-state events
+count, an already-foreground GameHub is never covered, a failed
+window open retries with breathing room instead of spamming, and a
+short absolute cap (35 s) guarantees the screen never stays stuck
+over the game. Long-press/Back still cancels.
+
 ### Return ball (Android, v21)
 
 Opening an Android game (Minecraft, CarX Drift, …), an emulator ROM
@@ -156,7 +172,34 @@ the game in console mode, and it can be turned off in round button →
 *"Configurações"* (Settings) → *"Bolinha de retorno no jogo"*
 ("Return ball in game"), on by default. It uses the same
 accessibility service as the automatic GameHub opening — no new
-permission.
+permission. Since v22, long-pressing it also disarms the portable
+console session below — that is the escape hatch to the real home
+screen.
+
+### Portable console mode (Android, v22)
+
+The user's next design: opening an Android game/app from M.A.R.K
+(and likewise an emulator ROM or a GameHub game) **arms a portable
+console session**. Leaving the game to the Android home screen —
+Home button, or Back out of the game — brings the **M.A.R.K grid
+forward at once**, with no recents screen and without killing the
+game; **reaching the grid disarms the session by itself**, exactly
+as he asked. Honest limit: Android does not let any app silently
+swap the default launcher or undo that swap, so this never becomes
+the default launcher — the existing accessibility service simply
+notices the arrival at the launcher during the armed session and
+brings M.A.R.K forward. Guardrails so it never traps you: it only
+intercepts after the game has actually been in the foreground,
+deliberately switching to another app or opening recents does not
+pull you back, permanent console mode intercepts nothing (Home
+already is the grid), attempts are capped with no loop, a forgotten
+session expires after 6 hours, and **long-pressing the return ball
+disarms the session** so Home goes to the real home screen. On by
+default; turn it off in round button → *"Configurações"* (Settings)
+→ *"Modo console portátil ao abrir jogo"* ("Portable console mode
+when opening a game"). It needs the same accessibility service; the
+copyable diagnostic logs arming, the game reaching the foreground,
+arrival at the launcher, the return and the disarm.
 
 ## Universal emulator catalog
 

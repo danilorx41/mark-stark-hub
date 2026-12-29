@@ -1154,6 +1154,8 @@ public class MainActivity extends Activity {
         final boolean consoleOn = isDefaultHomeApp();
         final boolean returnBallOn =
                 GameHubAutoService.isReturnBallEnabled(this);
+        final boolean portableOn =
+                GameHubAutoService.isPortableConsoleEnabled(this);
         String[] labels = {
                 (showNames ? "\u2713 " : "") + "Mostrar nomes dos jogos",
                 (hideEmus ? "\u2713 " : "") + "Ocultar emuladores da grade",
@@ -1163,6 +1165,9 @@ public class MainActivity extends Activity {
                 (returnBallOn ? "\u2713 " : "")
                         + "Bolinha de retorno no jogo: "
                         + (returnBallOn ? "ligada" : "desligada"),
+                (portableOn ? "\u2713 " : "")
+                        + "Modo console portátil ao abrir jogo: "
+                        + (portableOn ? "ligado" : "desligado"),
                 "Skin do fundo",
                 "Diagnóstico da abertura"
         };
@@ -1196,6 +1201,29 @@ public class MainActivity extends Activity {
                                                     + "Abertura automática.")
                                     : "Bolinha de retorno desligada.");
                         } else if (which == 4) {
+                            boolean next = !portableOn;
+                            GameHubAutoService
+                                    .setPortableConsoleEnabled(
+                                            MainActivity.this, next);
+                            toast(next
+                                    ? (GameHubAutoService.isRunning()
+                                            ? "Modo console portátil "
+                                                    + "ligado: sair do "
+                                                    + "jogo para a tela "
+                                                    + "inicial volta "
+                                                    + "para o M.A.R.K; "
+                                                    + "segurar a "
+                                                    + "bolinha desliga "
+                                                    + "na sessão."
+                                            : "Modo console portátil "
+                                                    + "ligado. Ele usa o "
+                                                    + "serviço de "
+                                                    + "acessibilidade do "
+                                                    + "M.A.R.K; ative em "
+                                                    + "Abertura "
+                                                    + "automática.")
+                                    : "Modo console portátil desligado.");
+                        } else if (which == 5) {
                             showSkinDialog();
                         } else {
                             showGameHubDiagnostic();
