@@ -40,7 +40,7 @@ no RetroArch fallback** on Android (no reliable ARM core); **32X is
 RetroArch + PicoDrive only**. M.A.R.K provides no ROMs, BIOS, keys or
 firmware.
 
-## Console mode + calm loading screen (v17, rebuilt v18/v19/v20)
+## Console mode + calm loading screen (v17, rebuilt v18/v19/v20, simplified v21)
 
 - **Console mode (home screen):** round button → *"Modo console (tela
   inicial)"* ("Console mode (home screen)") makes M.A.R.K the home
@@ -85,6 +85,19 @@ firmware.
   on its own without a strong contrary signal (about 13–20 s), and
   the failure screen has a *"Copiar diagnóstico"* (Copy diagnostic)
   button with the conclusion at the top.
+  **v21 simplifies it to the user's design:** the calm screen covers
+  only the shortcut/launcher scramble and fades out the instant
+  GameHub enters the foreground, while automation continues behind
+  it until Play; no entry verification and no hanging, with a short
+  failure timeout (Close/Copy diagnostic) if GameHub never enters.
+- **Return ball (v21):** a small discreet ball over the Android
+  game/emulator/GameHub session opened from M.A.R.K. Tap returns
+  straight to the grid without killing the game; long-press hides
+  it until the next opening; drag moves it to another corner. It
+  never shows on the grid, home screen, system UI or other apps,
+  works in console mode too, and can be turned off in Settings
+  (*"Bolinha de retorno no jogo"*, on by default). Same
+  accessibility service, no new permission.
 
 ## Building
 
@@ -105,6 +118,7 @@ export MARK_KS_PASS='your-password'
 - `src/com/danilo/starkgamehub/Catalog.java` — universal system/emulator catalog and detection
 - `src/com/danilo/starkgamehub/GameHubAutoService.java` — accessibility: home screen shortcut → Play in GameHub (inside GameHub in console mode)
 - `src/com/danilo/starkgamehub/LoadingView.java` + `LoadingLayout.java` + `GameEntryDetector.java` — calm loading screen over the automatic GameHub opening
+- `src/com/danilo/starkgamehub/ReturnBallPolicy.java` — pure rule for when the return ball may show
 - `src/com/danilo/starkgamehub/SplashView.java` — animated diagonal-doors splash screen
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item

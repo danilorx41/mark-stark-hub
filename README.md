@@ -94,7 +94,7 @@ Both versions can become a **mini console** — optional, off by default, and al
 - **Coming back from a game** returns to the full-screen grid **without replaying the splash animation**.
 - **Turn it off:** uncheck the same option in the round button — *"✓ Modo console: ligado (desmarcar)"*. That removes M.A.R.K from Windows startup, leaves full screen and returns to a normal window.
 
-### Calm loading screen (Android, v17; rebuilt in v18/v19/v20)
+### Calm loading screen (Android, v17; rebuilt in v18/v19/v20, simplified in v21)
 
 While a GameHub game opens automatically, you no longer watch the scramble (home screen → shortcut → GameHub → Play). A **calm full-screen loading screen** covers the whole opening: the black-and-white Superior Iron Man artwork **breathing** slowly, the arc reactor **pulsing**, and *"Abrindo {jogo}…"* ("Opening {game}…") underneath — no frantic spinner. The automation reads and clicks **underneath** it (an opaque, non-focusable `TYPE_ACCESSIBILITY_OVERLAY` window; node clicks don't go through touch, and for fallback gestures the window becomes non-touchable only for the instant of the gesture, without leaving the screen). A simple tap only shows the exit hint — **long-press or Back cancels** the opening (the service filters the Back key and only consumes it while this screen is open).
 
@@ -131,6 +131,32 @@ timed exit instead of being shown; without a strong contrary signal
 the screen still leaves on its own (about 13–20 s), and the failure
 screen carries a **"Copiar diagnóstico"** (Copy diagnostic) button
 with the conclusion at the top of the copied text.
+
+**Simplified in v21, the user's own design:** entry detection still
+did not behave on his phone, so he asked for the fail-proof version —
+the calm screen now covers only the shortcut/launcher scramble and
+**fades out the instant GameHub enters the foreground**, while the
+automation keeps going behind it until it taps Play. No entry
+verification, no ceiling, no hanging. If GameHub never enters, a
+short timeout shows the failure with Close/Copy-diagnostic buttons,
+and the diagnostic records when GameHub entered and when the screen
+left.
+
+### Return ball (Android, v21)
+
+Opening an Android game (Minecraft, CarX Drift, …), an emulator ROM
+or a GameHub game from M.A.R.K leaves a small, discreet **return
+ball** over the game. **Tap it** to go straight back to the M.A.R.K
+grid — no recents screen, and the game is not killed, it stays in
+the background like pressing Home. **Long-press** hides it until the
+next opening from the Hub; **drag** moves it to another corner. It
+only appears over the session M.A.R.K itself opened (never on the
+grid, home screen, system UI or other apps), it also works inside
+the game in console mode, and it can be turned off in round button →
+*"Configurações"* (Settings) → *"Bolinha de retorno no jogo"*
+("Return ball in game"), on by default. It uses the same
+accessibility service as the automatic GameHub opening — no new
+permission.
 
 ## Universal emulator catalog
 

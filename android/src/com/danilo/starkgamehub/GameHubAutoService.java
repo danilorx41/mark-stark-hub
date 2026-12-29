@@ -119,6 +119,14 @@ public class GameHubAutoService extends AccessibilityService {
     private static final String KEY_TEACH_RESULT_AT = "teach_result_at";
     private static final String KEY_USE_HOME = "pending_use_home";
     private static final String KEY_TEACH_HOME = "pending_teach_home";
+    // Return ball (v21).
+    private static final String KEY_RETURN_ENABLED = "return_ball_enabled";
+    private static final String KEY_RETURN_PKG = "return_ball_pkg";
+    private static final String KEY_RETURN_NAME = "return_ball_name";
+    private static final String KEY_RETURN_AT = "return_ball_at";
+    private static final String KEY_RETURN_HIDDEN_AT = "return_ball_hidden_at";
+    private static final String KEY_RETURN_X = "return_ball_x";
+    private static final String KEY_RETURN_Y = "return_ball_y";
 
     static final String MODE_AUTO = "auto";
     static final String MODE_TEACH = "teach";
@@ -205,7 +213,7 @@ public class GameHubAutoService extends AccessibilityService {
     private static final int LOADING_HOLD = 2;   // success: waiting for the game
     private static final int LOADING_FAILED = 3;
     private static final int LOADING_DISMISSING = 4;
-    private static final long LOADING_SOFT_TIMEOUT_MS = 35000L;
+    private static final long LOADING_SOFT_TIMEOUT_MS = 15000L;
     // ABSOLUTE cap since the screen opened (does not restart per phase:
     // in v19 each transition gained +60s and coverage could pass
     // 2 minutes). The phases have their own, much smaller caps.
@@ -226,6 +234,35 @@ public class GameHubAutoService extends AccessibilityService {
     private long loadingShownAt = 0L;
     private long loadingForAttemptAt = 0L;
     private int loadingFadeGeneration = 0;
+    // v21: once the screen leaves (GameHub entered), it does not
+    // come back in the same attempt — checkNow calls showLoading
+    // on every step.
+    private boolean loadingExitedForAttempt = false;
+    private long loadingExitedAttemptAt = 0L;
+    private String loadingExitReason = "";
+
+    // Return ball (v21): session opened by the Hub.
+    private TextView returnBallView = null;
+    private WindowManager.LayoutParams returnBallLp = null;
+    private boolean returnBallShown = false;
+    private String returnSessionPkg = "";
+    private String returnSessionName = "";
+    private long returnSessionAt = 0L;
+    private boolean returnHiddenForSession = false;
+    private String lastSeenForegroundPkg = "";
+    private float returnBallDownRawX = 0f;
+    private float returnBallDownRawY = 0f;
+    private int returnBallStartX = 0;
+    private int returnBallStartY = 0;
+    private long returnBallDownAt = 0L;
+    private boolean returnBallDragged = false;
+    private boolean returnBallLongHandled = false;
+    private final Runnable returnBallPoll = new Runnable() {
+        @Override public void run() { pollReturnBall(); }
+    };
+    private final Runnable returnBallLongPress = new Runnable() {
+        @Override public void run() { hideReturnBallForSession(); }
+    };
     private long nextHoldPollAt = 0L;
     // Entry verification (v18): after the automation taps
     // Play/the shortcut, confirm the game took over before removing the screen.
@@ -416,6 +453,349 @@ public class GameHubAutoService extends AccessibilityService {
                              boolean waitingActivation) {
         armInternal(context, gameName, steamAppId, pkg,
                 waitingActivation, MODE_TEACH, true, true);
+    }
+
+    // ------------------------------------------------ return ball
+
+    /** On by default; the state shown is the real saved state. */
+    static boolean isReturnBallEnabled(Context context) {
+        return context.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_RETURN_ENABLED, true);
+    }
+
+    static void setReturnBallEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_RETURN_ENABLED, enabled).apply();
+        final GameHubAutoService svc = instance;
+        if (svc != null) {
+            svc.handler.post(new Runnable() {
+                @Override public void run() {
+                    svc.loadReturnSession();
+                    svc.updateReturnBall(svc.lastSeenForegroundPkg);
+                }
+            });
+        }
+    }
+
+    /**
+     * Records that the Hub opened this package (Android game,
+     * emulator or GameHub). The ball only appears over it, in this
+     * session; opening again clears the long-press "hidden" state.
+     */
+    static void armReturnBall(Context context, String pkg, String name) {
+        if (pkg == null || pkg.isEmpty()
+                || pkg.equals(context.getPackageName())) return;
+        long now = System.currentTimeMillis();
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_RETURN_PKG, pkg)
+                .putString(KEY_RETURN_NAME, name != null ? name : "")
+                .putLong(KEY_RETURN_AT, now)
+                .remove(KEY_RETURN_HIDDEN_AT)
+                .apply();
+        final GameHubAutoService svc = instance;
+        if (svc != null) {
+            svc.handler.post(new Runnable() {
+                @Override public void run() {
+                    svc.loadReturnSession();
+                    svc.scheduleReturnBallPoll(250L);
+                }
+            });
+        }
+    }
+
+    private void loadReturnSession() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        returnSessionPkg = prefs.getString(KEY_RETURN_PKG, "");
+        if (returnSessionPkg == null) returnSessionPkg = "";
+        returnSessionName = prefs.getString(KEY_RETURN_NAME, "");
+        if (returnSessionName == null) returnSessionName = "";
+        returnSessionAt = prefs.getLong(KEY_RETURN_AT, 0L);
+        long hiddenAt = prefs.getLong(KEY_RETURN_HIDDEN_AT, 0L);
+        returnHiddenForSession = returnSessionAt > 0L
+                && hiddenAt >= returnSessionAt;
+    }
+
+    private void clearReturnSession() {
+        returnSessionPkg = "";
+        returnSessionName = "";
+        returnSessionAt = 0L;
+        returnHiddenForSession = false;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_RETURN_PKG).remove(KEY_RETURN_NAME)
+                .remove(KEY_RETURN_AT).remove(KEY_RETURN_HIDDEN_AT)
+                .apply();
+        removeReturnBallNow();
+        handler.removeCallbacks(returnBallPoll);
+    }
+
+    private void scheduleReturnBallPoll(long delayMs) {
+        handler.removeCallbacks(returnBallPoll);
+        if (!returnSessionPkg.isEmpty()
+                && isReturnBallEnabled(this)
+                && !returnHiddenForSession) {
+            handler.postDelayed(returnBallPoll, delayMs);
+        }
+    }
+
+    /** Safety net: a window event may not arrive; check anyway. */
+    private void pollReturnBall() {
+        if (returnSessionPkg.isEmpty()) return;
+        String fg = foregroundPackage();
+        if (!fg.isEmpty()) {
+            lastSeenForegroundPkg = fg;
+            updateReturnBall(fg);
+        }
+        scheduleReturnBallPoll(700L);
+    }
+
+    private String foregroundPackage() {
+        AccessibilityNodeInfo root = foregroundRoot();
+        if (root == null) return "";
+        try {
+            CharSequence cs = root.getPackageName();
+            return cs != null ? cs.toString() : "";
+        } finally {
+            recycle(root);
+        }
+    }
+
+    private void updateReturnBall(String foregroundPkg) {
+        if (foregroundPkg != null && !foregroundPkg.isEmpty()) {
+            lastSeenForegroundPkg = foregroundPkg;
+        }
+        boolean automationPending = !pendingName.isEmpty()
+                && MODE_AUTO.equals(pendingMode);
+        boolean show = ReturnBallPolicy.shouldShow(
+                isReturnBallEnabled(this), returnHiddenForSession,
+                returnSessionPkg, lastSeenForegroundPkg,
+                getPackageName(),
+                isLauncherPackage(lastSeenForegroundPkg),
+                loadingShown, automationPending, teachOverlayShown);
+        if (show) showReturnBall();
+        else removeReturnBallNow();
+    }
+
+    private void showReturnBall() {
+        if (returnBallShown) {
+            positionReturnBall(false);
+            return;
+        }
+        WindowManager wm = windowManager();
+        if (wm == null) return;
+        try {
+            if (returnBallView == null) {
+                returnBallView = new TextView(this);
+                returnBallView.setText("M");
+                returnBallView.setTextColor(Color.WHITE);
+                returnBallView.setTextSize(17f);
+                returnBallView.setTypeface(
+                        android.graphics.Typeface.DEFAULT_BOLD);
+                returnBallView.setGravity(Gravity.CENTER);
+                returnBallView.setContentDescription(
+                        "Voltar para o M.A.R.K");
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.OVAL);
+                bg.setColor(Color.argb(215, 24, 24, 28));
+                bg.setStroke(dp(1), Color.argb(200, 255, 255, 255));
+                returnBallView.setBackground(bg);
+                returnBallView.setAlpha(0.88f);
+                returnBallView.setOnTouchListener(
+                        new View.OnTouchListener() {
+                            @Override
+                            public boolean onTouch(View v, MotionEvent e) {
+                                return onReturnBallTouch(e);
+                            }
+                        });
+            }
+            int size = dp(48);
+            returnBallLp = new WindowManager.LayoutParams(
+                    size, size,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            returnBallLp.gravity = Gravity.TOP | Gravity.START;
+            if (Build.VERSION.SDK_INT >= 28) {
+                returnBallLp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams
+                                .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            positionReturnBall(true);
+            wm.addView(returnBallView, returnBallLp);
+            returnBallShown = true;
+        } catch (Exception ignored) {
+            returnBallShown = false;
+        }
+    }
+
+    /** Saved normalized position; default: bottom-left corner. */
+    private void positionReturnBall(boolean beforeAdd) {
+        if (returnBallLp == null) return;
+        Point real = realScreenSize();
+        int size = dp(48);
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        float nx = ReturnBallPolicy.clamp01(
+                prefs.getFloat(KEY_RETURN_X, 0.03f), 0.03f);
+        float ny = ReturnBallPolicy.clamp01(
+                prefs.getFloat(KEY_RETURN_Y, 0.82f), 0.82f);
+        int maxX = Math.max(0, real.x - size);
+        int maxY = Math.max(0, real.y - size);
+        returnBallLp.x = Math.min(maxX, Math.round(nx * real.x));
+        returnBallLp.y = Math.min(maxY, Math.round(ny * real.y));
+        if (!beforeAdd && returnBallShown && returnBallView != null) {
+            WindowManager wm = windowManager();
+            if (wm != null) {
+                try {
+                    wm.updateViewLayout(returnBallView, returnBallLp);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private boolean onReturnBallTouch(MotionEvent event) {
+        if (returnBallLp == null) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                returnBallDownRawX = event.getRawX();
+                returnBallDownRawY = event.getRawY();
+                returnBallStartX = returnBallLp.x;
+                returnBallStartY = returnBallLp.y;
+                returnBallDownAt = System.currentTimeMillis();
+                returnBallDragged = false;
+                returnBallLongHandled = false;
+                handler.removeCallbacks(returnBallLongPress);
+                handler.postDelayed(returnBallLongPress, 650L);
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                float dx = event.getRawX() - returnBallDownRawX;
+                float dy = event.getRawY() - returnBallDownRawY;
+                if (Math.abs(dx) > dp(10) || Math.abs(dy) > dp(10)) {
+                    returnBallDragged = true;
+                    handler.removeCallbacks(returnBallLongPress);
+                }
+                if (returnBallDragged) {
+                    Point real = realScreenSize();
+                    int size = dp(48);
+                    returnBallLp.x = Math.max(0, Math.min(
+                            Math.max(0, real.x - size),
+                            returnBallStartX + Math.round(dx)));
+                    returnBallLp.y = Math.max(0, Math.min(
+                            Math.max(0, real.y - size),
+                            returnBallStartY + Math.round(dy)));
+                    WindowManager wm = windowManager();
+                    if (wm != null && returnBallView != null) {
+                        try {
+                            wm.updateViewLayout(returnBallView,
+                                    returnBallLp);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                handler.removeCallbacks(returnBallLongPress);
+                if (returnBallLongHandled) return true;
+                if (returnBallDragged) {
+                    snapReturnBallToSide();
+                    return true;
+                }
+                if (event.getActionMasked() == MotionEvent.ACTION_UP
+                        && System.currentTimeMillis()
+                                - returnBallDownAt < 650L) {
+                    bringHubToFront();
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Dragging ends snapped to the nearest side, and saves. */
+    private void snapReturnBallToSide() {
+        if (returnBallLp == null) return;
+        Point real = realScreenSize();
+        int size = dp(48);
+        int margin = dp(10);
+        boolean left = returnBallLp.x + size / 2 < real.x / 2;
+        returnBallLp.x = left ? margin
+                : Math.max(margin, real.x - size - margin);
+        returnBallLp.y = Math.max(margin, Math.min(
+                Math.max(margin, real.y - size - margin),
+                returnBallLp.y));
+        WindowManager wm = windowManager();
+        if (wm != null && returnBallView != null && returnBallShown) {
+            try {
+                wm.updateViewLayout(returnBallView, returnBallLp);
+            } catch (Exception ignored) {
+            }
+        }
+        if (real.x > 0 && real.y > 0) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putFloat(KEY_RETURN_X,
+                            (float) returnBallLp.x / real.x)
+                    .putFloat(KEY_RETURN_Y,
+                            (float) returnBallLp.y / real.y)
+                    .apply();
+        }
+    }
+
+    /** Long-press: hide until the next opening from the Hub. */
+    private void hideReturnBallForSession() {
+        if (returnBallDragged || returnSessionPkg.isEmpty()) return;
+        returnBallLongHandled = true;
+        returnHiddenForSession = true;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putLong(KEY_RETURN_HIDDEN_AT,
+                        System.currentTimeMillis())
+                .apply();
+        removeReturnBallNow();
+        handler.removeCallbacks(returnBallPoll);
+        Toast.makeText(this,
+                "Bolinha escondida até abrir pelo M.A.R.K de novo.",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Tap: bring the grid to the front. The game is not killed — it
+     * stays in the background, just like pressing Home.
+     */
+    private void bringHubToFront() {
+        String name = returnSessionName;
+        clearReturnSession();
+        try {
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.setAction(Intent.ACTION_MAIN);
+            intent.addCategory(Intent.CATEGORY_LAUNCHER);
+            intent.putExtra("return_from_game", true);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+            if (name != null && !name.isEmpty()) {
+                Toast.makeText(this, "Voltou ao M.A.R.K. \"" + name
+                        + "\" continua aberto em segundo plano.",
+                        Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void removeReturnBallNow() {
+        handler.removeCallbacks(returnBallLongPress);
+        if (!returnBallShown) return;
+        returnBallShown = false;
+        WindowManager wm = windowManager();
+        if (wm != null && returnBallView != null
+                && returnBallView.getParent() != null) {
+            try {
+                wm.removeView(returnBallView);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static void armInternal(Context context, String gameName,
@@ -622,6 +1002,8 @@ public class GameHubAutoService extends AccessibilityService {
         running = true;
         instance = this;
         loadPending();
+        loadReturnSession();
+        scheduleReturnBallPoll(300L);
         if (pendingName.isEmpty()) return;
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean waiting = prefs.getBoolean(KEY_WAITING_ACTIVATION, false);
@@ -672,6 +1054,23 @@ public class GameHubAutoService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
+        // The return ball tracks the foreground even with no
+        // automation pending. Events from our own overlay/system
+        // do not count as an app switch.
+        try {
+            CharSequence seen = event.getPackageName();
+            if (seen != null && seen.length() > 0
+                    && event.getEventType()
+                            == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                String seenPkg = seen.toString();
+                if (!seenPkg.equals(getPackageName())
+                        && !seenPkg.equals("com.android.systemui")) {
+                    lastSeenForegroundPkg = seenPkg;
+                    updateReturnBall(seenPkg);
+                }
+            }
+        } catch (Exception ignored) {
+        }
         loadPending();
         if (pendingName.isEmpty()) return;
         CharSequence pkgCs = event.getPackageName();
@@ -688,6 +1087,11 @@ public class GameHubAutoService extends AccessibilityService {
         }
         boolean isTarget = targetPackages.contains(eventPkg);
         boolean isLauncher = isLauncherPackage(eventPkg);
+        if (MODE_AUTO.equals(pendingMode) && isTarget) {
+            // v21, the user's design: GameHub entered, the calm
+            // screen leaves at once. Automation continues behind it.
+            exitLoadingOnGameHub(eventPkg);
+        }
         if (MODE_AUTO.equals(pendingMode)) {
             // Shortcut tapped and it left the launcher. If it opened GameHub, the
             // chain continues: Play still has to be tapped in there.
@@ -790,8 +1194,10 @@ public class GameHubAutoService extends AccessibilityService {
         running = false;
         if (instance == this) instance = null;
         handler.removeCallbacks(checker);
+        handler.removeCallbacks(returnBallPoll);
         removeTeachOverlay();
         removeLoadingNow();
+        removeReturnBallNow();
         return super.onUnbind(intent);
     }
 
@@ -800,8 +1206,10 @@ public class GameHubAutoService extends AccessibilityService {
         running = false;
         if (instance == this) instance = null;
         handler.removeCallbacks(checker);
+        handler.removeCallbacks(returnBallPoll);
         removeTeachOverlay();
         removeLoadingNow();
+        removeReturnBallNow();
         if (frameExecutor != null) {
             frameExecutor.shutdownNow();
             frameExecutor = null;
@@ -950,6 +1358,9 @@ public class GameHubAutoService extends AccessibilityService {
         chainSignatureBeforePlay = "";
         chainLearnedPlayTried = false;
         chainScreenLogged = false;
+        loadingExitedForAttempt = false;
+        loadingExitedAttemptAt = 0L;
+        loadingExitReason = "";
         verifyingEntry = false;
         verifyStartedAt = 0L;
         verifyRetries = 0;
@@ -1083,6 +1494,12 @@ public class GameHubAutoService extends AccessibilityService {
         if (!MODE_AUTO.equals(pendingMode) || pendingName.isEmpty()) {
             return loadingShown;
         }
+        if (loadingExitedForAttempt
+                && attemptStartedAt == loadingExitedAttemptAt) {
+            // v21: already left because GameHub entered; do not
+            // come back in the same attempt.
+            return false;
+        }
         if (loadingShown) {
             if (loadingState == LOADING_HOLD
                     || loadingState == LOADING_FAILED
@@ -1180,6 +1597,35 @@ public class GameHubAutoService extends AccessibilityService {
         }
     }
 
+    /**
+     * v21, fail-proof the way the user designed it: the calm screen
+     * covers only the shortcut/launcher scramble and fades out the
+     * instant GameHub enters the foreground. Automation continues
+     * behind it until it taps Play. No game-entry detection, no
+     * ceiling, no hanging.
+     */
+    private void exitLoadingOnGameHub(String pkg) {
+        if (!MODE_AUTO.equals(pendingMode) || pendingName.isEmpty()) {
+            return;
+        }
+        if (loadingExitedForAttempt
+                && attemptStartedAt == loadingExitedAttemptAt) {
+            return;
+        }
+        loadingExitedForAttempt = true;
+        loadingExitedAttemptAt = attemptStartedAt;
+        loadingExitReason = pkg;
+        diagTimed("GameHub entrou em primeiro plano (" + pkg
+                + "); tela de carregamento saiu na hora e a automação "
+                + "continua por trás até tocar em Jogar.");
+        diagConclusion("tela de carregamento saiu ao entrar no "
+                + "GameHub; automação segue até o Jogar.");
+        if (loadingShown && loadingState == LOADING_ACTIVE) {
+            hideLoading(350L);
+        }
+        updateReturnBall(pkg);
+    }
+
     private Bitmap decodeLoadingArt() {
         if (loadingArt != null && !loadingArt.isRecycled()) {
             return loadingArt;
@@ -1249,7 +1695,7 @@ public class GameHubAutoService extends AccessibilityService {
         if (!loadingShown || loadingState != LOADING_ACTIVE) return;
         loadingState = LOADING_FAILED;
         loadingSoftFailed = true;
-        loadingView.setFailed("Está demorando…",
+        loadingView.setFailed("O GameHub não entrou.",
                 "Fechar cancela; Copiar diagnóstico ajuda o Jarvis.");
         handler.removeCallbacks(loadingFailedDismiss);
         handler.postDelayed(loadingFailedDismiss, 25000L);
@@ -2240,6 +2686,7 @@ public class GameHubAutoService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
+        updateReturnBall(lastSeenForegroundPkg);
     }
 
     /**
@@ -2297,6 +2744,14 @@ public class GameHubAutoService extends AccessibilityService {
         framePrevious = null;
         frameUsable = false;
         frameMotion = -1f;
+        if (returnBallShown) {
+            positionReturnBall(false);
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    positionReturnBall(false);
+                }
+            }, 250L);
+        }
         if (loadingShown) {
             // Rotation settles in moments; check now and again
             // right after, when the real size is already the new one.
@@ -2409,6 +2864,10 @@ public class GameHubAutoService extends AccessibilityService {
         loadedUntil = 0L;
         handler.removeCallbacks(checker);
         clearPending(this);
+        // Automation is over: the ball may appear over the
+        // GameHub/game opened by the Hub.
+        updateReturnBall(lastSeenForegroundPkg);
+        scheduleReturnBallPoll(300L);
     }
 
     private void finishAuto(boolean success, String reason) {
@@ -2455,7 +2914,16 @@ public class GameHubAutoService extends AccessibilityService {
             // verification confirms entry (or tries Play again,
             // or explains what was missing). The attempt stays alive
             // until verification decides.
-            if (beginEntryVerification()) return;
+            // v21: no entry verification. The calm screen already
+            // left when GameHub entered; if it is still here (the
+            // shortcut opened the game directly), it leaves now.
+            // The return ball stays over the GameHub/game.
+            if (name != null && !name.isEmpty()) {
+                armReturnBall(this, pkg, name);
+            }
+            if (loadingShown && loadingState == LOADING_ACTIVE) {
+                hideLoading(350L);
+            }
         }
         clearAttemptState();
     }
@@ -3524,6 +3992,12 @@ public class GameHubAutoService extends AccessibilityService {
                 CharSequence cs = root.getPackageName();
                 fgPkg = cs != null ? cs.toString() : "";
             }
+            if (!fgPkg.isEmpty()) {
+                lastSeenForegroundPkg = fgPkg;
+                if (targetPackages.contains(fgPkg)) {
+                    exitLoadingOnGameHub(fgPkg);
+                }
+            }
             if (!fgPkg.isEmpty() && !fgPkg.equals(lastForegroundPkg)) {
                 lastForegroundPkg = fgPkg;
                 diagTimed("Primeiro plano: " + fgPkg + " (rota "
@@ -4027,7 +4501,7 @@ public class GameHubAutoService extends AccessibilityService {
                 .putLong(KEY_UNTIL, deadline).apply();
         diagTimed("Atalho abriu o GameHub (" + pkg
                 + "). Continuando a cadeia: procurar Jogar e tocar.");
-        showLoading();
+        exitLoadingOnGameHub(pkg);
         scheduleCheck(150L);
     }
 

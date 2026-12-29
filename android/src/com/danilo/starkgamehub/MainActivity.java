@@ -299,6 +299,15 @@ public class MainActivity extends Activity {
             goToGridRoot();
             return;
         }
+        if (intent.getBooleanExtra("return_from_game", false)) {
+            // Return ball (v21): land straight on the grid, no
+            // splash and no recents screen.
+            splashPendingOnResume = false;
+            expectExternalReturn = false;
+            removeSplashNow();
+            goToGridRoot();
+            return;
+        }
         if (!intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             return;
         }
@@ -1143,12 +1152,17 @@ public class MainActivity extends Activity {
         final boolean showNames = prefs.getBoolean("show_names", true);
         final boolean hideEmus = prefs.getBoolean("hide_emulators", false);
         final boolean consoleOn = isDefaultHomeApp();
+        final boolean returnBallOn =
+                GameHubAutoService.isReturnBallEnabled(this);
         String[] labels = {
                 (showNames ? "\u2713 " : "") + "Mostrar nomes dos jogos",
                 (hideEmus ? "\u2713 " : "") + "Ocultar emuladores da grade",
                 (consoleOn ? "\u2713 " : "")
                         + "Modo console (tela inicial): "
                         + (consoleOn ? "ligado" : "desligado"),
+                (returnBallOn ? "\u2713 " : "")
+                        + "Bolinha de retorno no jogo: "
+                        + (returnBallOn ? "ligada" : "desligada"),
                 "Skin do fundo",
                 "Diagnóstico da abertura"
         };
@@ -1166,6 +1180,22 @@ public class MainActivity extends Activity {
                         } else if (which == 2) {
                             showConsoleModeDialog();
                         } else if (which == 3) {
+                            boolean next = !returnBallOn;
+                            GameHubAutoService.setReturnBallEnabled(
+                                    MainActivity.this, next);
+                            toast(next
+                                    ? (GameHubAutoService.isRunning()
+                                            ? "Bolinha de retorno ligada: "
+                                                    + "tocar nela dentro do "
+                                                    + "jogo volta ao M.A.R.K; "
+                                                    + "segurar esconde."
+                                            : "Bolinha de retorno ligada. "
+                                                    + "Ela usa o serviço de "
+                                                    + "acessibilidade do "
+                                                    + "M.A.R.K; ative em "
+                                                    + "Abertura automática.")
+                                    : "Bolinha de retorno desligada.");
+                        } else if (which == 4) {
                             showSkinDialog();
                         } else {
                             showGameHubDiagnostic();
@@ -1355,6 +1385,8 @@ public class MainActivity extends Activity {
                         }
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try {
+                            GameHubAutoService.armReturnBall(
+                                    MainActivity.this, app.pkg, app.label);
                             startActivity(intent);
                         } catch (Exception e) {
                             toast("Não consegui abrir " + app.label + ".");
@@ -1926,6 +1958,15 @@ public class MainActivity extends Activity {
             try {
                 Intent intent = Intent.parseUri(it.intentUri, Intent.URI_INTENT_SCHEME);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                String shortcutPkg = intent.getPackage();
+                if ((shortcutPkg == null || shortcutPkg.isEmpty())
+                        && intent.getComponent() != null) {
+                    shortcutPkg = intent.getComponent().getPackageName();
+                }
+                if (shortcutPkg != null && !shortcutPkg.isEmpty()) {
+                    GameHubAutoService.armReturnBall(
+                            this, shortcutPkg, it.name);
+                }
                 startActivity(intent);
                 markUsed(it);
             } catch (Exception e) {
@@ -1952,6 +1993,7 @@ public class MainActivity extends Activity {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
+            GameHubAutoService.armReturnBall(this, it.pkg, it.name);
             startActivity(intent);
             markUsed(it);
         } catch (Exception e) {
@@ -1959,6 +2001,7 @@ public class MainActivity extends Activity {
             if (fallback != null) {
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try {
+                    GameHubAutoService.armReturnBall(this, it.pkg, it.name);
                     startActivity(fallback);
                     markUsed(it);
                     return;
@@ -2261,6 +2304,7 @@ public class MainActivity extends Activity {
                     + "vai, jogo grande pode engasgar ou nem abrir.");
         }
         if (tryLaunchWithEmulator(it, emu, uri)) {
+            GameHubAutoService.armReturnBall(this, emu.pkg, it.name);
             markUsed(it);
         } else {
             toast("Não consegui abrir \"" + it.name + "\" no " + emu.label
@@ -4517,6 +4561,8 @@ public class MainActivity extends Activity {
             intent.putExtra("autoStartGame", true);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
+                GameHubAutoService.armReturnBall(
+                        this, PKG_GAMEHUB_LITE, it.name);
                 startActivity(intent);
                 markUsed(it);
                 return;
@@ -4530,6 +4576,8 @@ public class MainActivity extends Activity {
                         "app.gamenative.MainActivity"));
                 intent.putExtra("app_id", Integer.parseInt(it.steamAppId));
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                GameHubAutoService.armReturnBall(
+                        this, PKG_GAMENATIVE, it.name);
                 startActivity(intent);
                 markUsed(it);
                 return;
@@ -4554,6 +4602,8 @@ public class MainActivity extends Activity {
             if (GameHubAutoService.isRunning()) {
                 it.homeShortcut = !consoleOn;
                 expectExternalReturn = true;
+                GameHubAutoService.armReturnBall(this,
+                        gameHubOfficialPackage(), it.name);
                 GameHubAutoService.arm(this, it.name, it.steamAppId,
                         gameHubOfficialPackage(), false, !consoleOn);
                 markUsed(it);
@@ -4570,6 +4620,8 @@ public class MainActivity extends Activity {
                 // running: honest guidance instead of pretending it will open.
                 showGameHubAutoGuide(it);
             } else if (tryOfficialGameHub(it)) {
+                GameHubAutoService.armReturnBall(this,
+                        gameHubOfficialPackage(), it.name);
                 markUsed(it);
             } else {
                 showGameHubAutoGuide(it);
@@ -4577,6 +4629,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (openPcLauncherApp(launcher)) {
+            GameHubAutoService.armReturnBall(
+                    this, pcLauncherPkg(launcher), it.name);
             markUsed(it);
         } else {
             toast("Não consegui abrir \"" + it.name + "\".");
