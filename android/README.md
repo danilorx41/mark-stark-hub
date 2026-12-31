@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 28 (versionCode 28)
+- Package: `com.danilo.starkgamehub` · Mark 29 (versionCode 29)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -166,6 +166,17 @@ subscription offers. If the game is not imported yet, M.A.R.K says
 so and asks you to open the emulator once and scan/import the ROM
 folder (Scan Games). The steps are recorded in the copyable launch
 diagnostic.
+
+## Mark 29 — aGBA library tap fixed
+
+Mark 28 could stop on aGBA's library screen: the automatic
+console-mode poll was cancelling the emulator-automation poll on
+every cycle, so the armed automation never tapped the game card.
+Mark 29 keeps the two polls independent, taps the center-left of
+the game card with an accessibility gesture (aGBA's list uses tap
+gestures, not click semantics), away from the gear icon, retries
+once if the library is still showing, and records the nodes seen
+and tap coordinates in the copyable launch diagnostic.
 
 ## Mark 28 — aGBA accepted and preferred
 

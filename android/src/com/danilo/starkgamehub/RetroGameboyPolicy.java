@@ -145,6 +145,23 @@ final class RetroGameboyPolicy {
         return out.toArray(new String[0]);
     }
 
+    /**
+     * Consulta para busca que filtra por substring do título
+     * (aGBA: title.contains(query)). O título limpo inteiro pode
+     * não ser substring ("pokemon firered" não está em
+     * "Pokemon - FireRed Version (USA)"), então usa o token
+     * distintivo mais longo do título/arquivo.
+     */
+    static String searchQuery(String titleRaw, String fileRaw) {
+        String clean = cleanTitle(titleRaw);
+        if (clean.isEmpty()) clean = cleanTitle(fileRaw);
+        String best = "";
+        for (String token : significantTokens(clean)) {
+            if (token.length() >= best.length()) best = token;
+        }
+        return best.length() >= 4 ? best : clean;
+    }
+
     /** Botão claro de começar/continuar o jogo já aberto na tela. */
     static boolean isPlayLabel(String normalized) {
         if (normalized == null || normalized.isEmpty()

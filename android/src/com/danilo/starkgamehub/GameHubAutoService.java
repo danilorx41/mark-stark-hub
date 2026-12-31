@@ -127,6 +127,14 @@ import java.util.concurrent.Executors;
  * durante a sessão —, opção no menu ou desligar o liga/desliga).
  * Desistir de uma chegada ao launcher também não desarma mais: só
  * entra um respiro e a sessão continua para o próximo Home.
+ * Mark 29: correção da automação do aGBA (relato com print em
+ * 2026-12-31: parava na biblioteca). O poll do modo console
+ * removia os callbacks do poll do emulador a cada ciclo, então a
+ * automação armada era cancelada antes de tocar no cartão. Agora
+ * os polls são independentes, o toque no aGBA é gesto no
+ * centro-esquerda do cartão (ele usa detectTapGestures, sem
+ * semântica de clique) longe da engrenagem, com diagnóstico de
+ * nós/coordenadas e um segundo toque se continuar na biblioteca.
  * Mark 28: aGBA (port não oficial do mGBA) aceito e preferido em
  * GBA/GBC/GB. A activity de jogo dele não é exportada na versão
  * atual, então a mesma automação entra pelo jogo na biblioteca
@@ -517,6 +525,8 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean retroSearchTextSet = false;
     private boolean retroScanSeen = false;
     private String retroLastForeground = "";
+    private long retroPollAt = 0L;
+    private long retroLastNodeDiagAt = 0L;
     private long retroLeftAt = 0L;
     private final List<String> retroDiagLines =
             new ArrayList<String>();
@@ -673,6 +683,8 @@ public class GameHubAutoService extends AccessibilityService {
         retroScanSeen = false;
         retroLastForeground = "";
         retroLeftAt = 0L;
+        retroPollAt = 0L;
+        retroLastNodeDiagAt = 0L;
         retroDiagLines.clear();
         String when = new SimpleDateFormat("dd/MM HH:mm", Locale.ROOT)
                 .format(new Date());
@@ -690,7 +702,16 @@ public class GameHubAutoService extends AccessibilityService {
 
     private void scheduleRetroPoll(long delayMs) {
         if (retroName.isEmpty()) return;
+        long when = System.currentTimeMillis() + delayMs;
+        // Coalescer sem adiar: eventos de conteúdo em tempestade
+        // (scan/progresso do emulador) não podem empurrar o poll
+        // para sempre, como acontecia com remove+post a cada evento.
+        if (retroPollAt > System.currentTimeMillis()
+                && retroPollAt <= when) {
+            return;
+        }
         handler.removeCallbacks(retroPoll);
+        retroPollAt = when;
         handler.postDelayed(retroPoll, delayMs);
     }
 
@@ -729,6 +750,7 @@ public class GameHubAutoService extends AccessibilityService {
         retroFile = "";
         retroPkg = "";
         retroUntil = 0L;
+        retroPollAt = 0L;
         handler.removeCallbacks(retroPoll);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove(KEY_RETRO_NAME).remove(KEY_RETRO_FILE)
@@ -771,6 +793,7 @@ public class GameHubAutoService extends AccessibilityService {
     }
 
     private void pollRetroGameboy() {
+        retroPollAt = 0L;
         if (retroName.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (now > retroUntil) {
@@ -870,8 +893,9 @@ public class GameHubAutoService extends AccessibilityService {
             }
             retroLastActionAt = now;
             retroDiag("Achou o jogo na tela (\"" + game.label
-                    + "\", casamento " + game.score + "); tocando.");
-            if (tap(game.node)) {
+                    + "\", casamento " + game.score + ", nós "
+                    + nodes.size() + "); tocando no cartão.");
+            if (tapRetroGame(game)) {
                 retroStage = 1;
                 retroGameTappedAt = now;
                 retroGameTaps++;
@@ -881,6 +905,11 @@ public class GameHubAutoService extends AccessibilityService {
                 scheduleRetroPoll(500L);
             }
             return;
+        }
+        if (now - retroLastNodeDiagAt > 4000L) {
+            retroLastNodeDiagAt = now;
+            retroDiag("Jogo ainda não achado; nós visíveis: "
+                    + retroNodeSample(nodes) + ".");
         }
         // Jogo não visível: aba da biblioteca, busca dele, rolagem —
         // nessa ordem, um passo por vez, sem inventar UI.
@@ -958,7 +987,7 @@ public class GameHubAutoService extends AccessibilityService {
             finishRetroGameboy(true, "");
             return;
         }
-        if (gameStillListed && sinceTap > 5000L
+        if (gameStillListed && sinceTap > 2500L
                 && retroGameTaps < 2
                 && now - retroLastActionAt >= 900L) {
             NodeMatch game = findRetroGame(nodes);
@@ -966,9 +995,10 @@ public class GameHubAutoService extends AccessibilityService {
                 retroLastActionAt = now;
                 retroGameTappedAt = now;
                 retroGameTaps++;
-                retroDiag("Jogo continuava na lista; tocando "
-                        + "de novo (\"" + game.label + "\").");
-                tap(game.node);
+                retroDiag("Jogo continuava na biblioteca; tocando "
+                        + "de novo no cartão (\"" + game.label
+                        + "\", casamento " + game.score + ").");
+                tapRetroGame(game);
                 scheduleRetroPoll(900L);
                 return;
             }
@@ -1010,6 +1040,153 @@ public class GameHubAutoService extends AccessibilityService {
             }
         }
         return best;
+    }
+
+
+    /**
+     * Toca no jogo dentro do emulador. No aGBA o cartão da lista usa
+     * detectTapGestures (sem semântica de clique), então ACTION_CLICK
+     * não entra: o toque é gesto de acessibilidade no
+     * centro-esquerda do cartão (ícone/título), longe da engrenagem
+     * da direita. No Retro Gameboy mantém o toque por nó.
+     */
+    private boolean tapRetroGame(NodeMatch game) {
+        if (!"agba".equals(retroKind)) return tap(game.node);
+        Rect nodeBounds = new Rect();
+        game.node.getBoundsInScreen(nodeBounds);
+        Rect card = retroCardBounds(game.node, nodeBounds);
+        Rect target = card != null ? card : nodeBounds;
+        if (target.width() <= 0 || target.height() <= 0) {
+            retroDiag("Cartão sem coordenadas; toque impossível.");
+            return false;
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float x;
+        float y;
+        if (card != null && card.width() > dm.widthPixels * 55 / 100) {
+            // Lista: ícone/título à esquerda, engrenagem à direita.
+            x = card.left + card.width() * 0.30f;
+            y = card.centerY();
+        } else if (card != null) {
+            // Grade de capas: arte na parte de cima do cartão.
+            x = card.left + card.width() * 0.40f;
+            y = card.top + card.height() * 0.35f;
+        } else {
+            x = nodeBounds.left + nodeBounds.width() * 0.35f;
+            y = nodeBounds.centerY();
+        }
+        retroDiag("Toque no cartão: nó " + rectText(nodeBounds)
+                + (card != null ? ", cartão " + rectText(card) : "")
+                + ", gesto em (" + Math.round(x) + ","
+                + Math.round(y) + ").");
+        return retroGestureTap(x, y);
+    }
+
+    /**
+     * Sobe pelos ancestrais até o cartão: largo o bastante, altura
+     * de cartão (não a lista/tela inteira) e contendo o título.
+     * Escolhe o ancestral mais largo que ainda é cartão.
+     */
+    private Rect retroCardBounds(AccessibilityNodeInfo node,
+                                 Rect nodeBounds) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        Rect best = null;
+        AccessibilityNodeInfo current = node.getParent();
+        for (int depth = 0; depth < 8 && current != null; depth++) {
+            Rect b = new Rect();
+            current.getBoundsInScreen(b);
+            boolean cardLike = b.width() >= dm.widthPixels * 35 / 100
+                    && b.height() >= dm.heightPixels * 5 / 100
+                    && b.height() <= dm.heightPixels * 45 / 100
+                    && b.contains(nodeBounds.centerX(),
+                            nodeBounds.centerY());
+            if (cardLike && (best == null
+                    || b.width() > best.width())) {
+                best = new Rect(b);
+            }
+            AccessibilityNodeInfo parent = current.getParent();
+            recycle(current);
+            current = parent;
+        }
+        if (current != null) recycle(current);
+        return best;
+    }
+
+    private boolean retroGestureTap(final float x, final float y) {
+        try {
+            Path path = new Path();
+            path.moveTo(x, y);
+            path.lineTo(x, y);
+            GestureDescription description =
+                    new GestureDescription.Builder()
+                            .addStroke(new GestureDescription
+                                    .StrokeDescription(path, 0L, 120L))
+                            .build();
+            return dispatchGesture(description,
+                    new GestureResultCallback() {
+                        @Override
+                        public void onCompleted(
+                                GestureDescription g) {
+                            retroDiag("Gesto no cartão completado "
+                                    + "em (" + Math.round(x) + ","
+                                    + Math.round(y) + ").");
+                        }
+
+                        @Override
+                        public void onCancelled(
+                                GestureDescription g) {
+                            retroDiag("Gesto no cartão CANCELADO "
+                                    + "pelo sistema em ("
+                                    + Math.round(x) + ","
+                                    + Math.round(y) + ").");
+                        }
+                    }, handler);
+        } catch (Exception e) {
+            retroDiag("Gesto no cartão falhou: "
+                    + e.getClass().getSimpleName() + ".");
+            return false;
+        }
+    }
+
+    private static String rectText(Rect r) {
+        return "[" + r.left + "," + r.top + " " + r.width() + "x"
+                + r.height() + "]";
+    }
+
+    /** Amostra curta dos textos visíveis, para o diagnóstico. */
+    private String retroNodeSample(
+            List<AccessibilityNodeInfo> nodes) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(nodes.size()).append(" nós; ");
+        int shown = 0;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (shown >= 6) break;
+            if (!node.isVisibleToUser()) continue;
+            String label = firstNonEmpty(textOf(node.getText()),
+                    textOf(node.getContentDescription())).trim();
+            if (label.isEmpty() || label.length() > 60) continue;
+            if (shown > 0) sb.append(" | ");
+            sb.append('"').append(label).append('"');
+            shown++;
+        }
+        if (shown == 0) sb.append("(sem texto visível)");
+        return sb.toString();
+    }
+
+    private boolean retroSearchPlaceholderSeen(
+            List<AccessibilityNodeInfo> nodes) {
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isVisibleToUser()) continue;
+            String t = RetroGameboyPolicy.normalize(
+                    textOf(node.getText()));
+            String d = RetroGameboyPolicy.normalize(
+                    textOf(node.getContentDescription()));
+            if (RetroGameboyPolicy.isSearchLabel(t)
+                    || RetroGameboyPolicy.isSearchLabel(d)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private NodeMatch findRetroPlay(
@@ -1087,10 +1264,27 @@ public class GameHubAutoService extends AccessibilityService {
                     || textOf(node.getClassName())
                             .toLowerCase(Locale.ROOT)
                             .contains("edittext");
+            Rect eb = new Rect();
+            node.getBoundsInScreen(eb);
+            boolean topField = eb.top >= 0 && eb.top
+                    < getResources().getDisplayMetrics()
+                            .heightPixels / 4;
+            // aGBA: campo no topo com placeholder "Search games"
+            // (texto irmão, nem sempre hint/descrição do campo).
+            boolean agbaField = "agba".equals(retroKind)
+                    && topField
+                    && retroSearchPlaceholderSeen(nodes);
             if (editable
-                    && RetroGameboyPolicy.isSearchLabel(hint)) {
-                String query = RetroGameboyPolicy
-                        .cleanTitle(retroName);
+                    && (RetroGameboyPolicy.isSearchLabel(hint)
+                            || agbaField)) {
+                // aGBA filtra por title.contains(query): o título
+                // limpo inteiro ("pokemon firered") não é substring
+                // de "Pokemon - FireRed Version (USA)"; usar o
+                // token distintivo ("firered").
+                String query = "agba".equals(retroKind)
+                        ? RetroGameboyPolicy.searchQuery(
+                                retroName, retroFile)
+                        : RetroGameboyPolicy.cleanTitle(retroName);
                 if (query.isEmpty()) {
                     query = RetroGameboyPolicy
                             .cleanTitle(retroFile);
@@ -1399,12 +1593,15 @@ public class GameHubAutoService extends AccessibilityService {
                 .remove(KEY_PORTABLE_ACTUAL_PKG)
                 .apply();
         handler.removeCallbacks(portablePoll);
-        handler.removeCallbacks(retroPoll);
+        // Mark 29: NÃO remover retroPoll aqui. Era a causa de parar
+        // na biblioteca do aGBA: a sessão automática é armada logo
+        // depois da automação do emulador e cancelava o poll dela;
+        // o poll do modo console repetia o cancelamento a cada
+        // ciclo. Os dois polls são independentes.
     }
 
     private void schedulePortablePoll(long delayMs) {
         handler.removeCallbacks(portablePoll);
-        handler.removeCallbacks(retroPoll);
         // Poll da sessão automática: rede de segurança se o
         // evento de janela se perder.
         if (!returnSessionPkg.isEmpty()

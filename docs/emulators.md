@@ -12,7 +12,7 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 28) — 20 systems
+## Android (Mark 29) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
