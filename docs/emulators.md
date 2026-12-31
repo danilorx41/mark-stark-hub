@@ -12,7 +12,17 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 31) — 20 systems
+> **⚠ Required on Android: allow restricted settings and enable
+> accessibility, or M.A.R.K will not work properly.** Automatic
+> GameHub launching, aGBA / Retro Gameboy entry and the automatic
+> return to the grid depend on M.A.R.K's accessibility service.
+> Do this in order: **Settings → Apps → M.A.R.K → ⋮ → Allow
+> restricted settings**, then **Accessibility → Installed apps →
+> "Abertura automática do M.A.R.K" (M.A.R.K automatic launching) →
+> turn on**. Without it, games can stop on the emulator/GameHub
+> screen and will not return to the grid by themselves.
+
+## Android (Mark 32) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -37,7 +47,7 @@ not a guarantee that every fork works.
 | Game Boy | aGBA (free, unofficial mGBA port — preferred), My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `dev.neofodere`, `agba`, `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
 | SNES | Snes9x EX+ | `snes9x` | Snes9x (`snes9x`) |
 | NES | NES.emu | `nes.emu`, `nesemu` | FCEUmm (`fceumm`) |
-| Nintendo 64 | M64Plus FZ, Mupen64Plus AE | `mupen64`, `m64plus` | Mupen64Plus-Next (`mupen64plus_next`) |
+| Nintendo 64 | **M64Plus FZ (free — recommended, direct launch)**, Mupen64Plus AE | `mupen64`, `m64plus` | Mupen64Plus-Next (`mupen64plus_next`) |
 | GameCube | Dolphin, Dolphin MMJR, Dolphin MMJR2 | `dolphin` | — none |
 | Wii | Dolphin, Dolphin MMJR, Dolphin MMJR2 | `dolphin` | — none |
 | Nintendo Switch | Eden, Eden Nightly, Eden Extended, Eden Legacy, Sudachi, Yuzu | `eden`, `sudachi`, `yuzu`, `citron` | — none |
@@ -83,6 +93,12 @@ Notes:
   subscription offers. The game must be imported in that emulator
   first (open it once and scan/import the ROM folder); if it is
   not, M.A.R.K says so instead of pretending it launched.
+- **Nintendo 64:** the recommended free emulator is **M64Plus FZ**
+  (free on Google Play, optional donations/Pro extras aside). It is
+  first in the catalog and M.A.R.K launches the ROM directly in it
+  (file-view intent), like PPSSPP/PS2 — no library tapping needed.
+  Mupen64Plus AE is also recognized, and RetroArch with the
+  Mupen64Plus-Next core is the fallback.
 - **32X** has no dedicated Android emulator in the catalog; the route
   is RetroArch with the PicoDrive core.
 - If the RetroArch core for a system is not downloaded yet, M.A.R.K

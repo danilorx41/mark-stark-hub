@@ -13,10 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, Mark 31) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 32) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
-Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, …).
+Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -284,7 +284,7 @@ keeps working: a hand-written system name that matches the catalog
 
 > The binaries (APK and EXE) don't live in this repository — they're published as *releases* when available. You can also build from source, as below.
 
-- **Android:** download the APK from the release and install it. Since it's an app from outside the Play Store, Android/Play Protect may warn you — tap **Install anyway**. To launch GameHub games directly, enable *"Abertura automática do M.A.R.K"* (M.A.R.K automatic launching) when the app guides you (Settings → Accessibility → Installed apps → M.A.R.K → Turn on; on Samsung devices, you may need to *Allow restricted settings* in the app info first). And create each game's shortcut in GameHub once (*Add to desktop*), if it isn't on the home screen yet.
+- **Android:** download the APK from the release and install it. Since it's an app from outside the Play Store, Android/Play Protect may warn you — tap **Install anyway**. **Required:** allow restricted settings and enable accessibility, or M.A.R.K will not work properly (automatic GameHub/aGBA/Retro Gameboy entry and return to the grid depend on it). In order: Settings → Apps → M.A.R.K → ⋮ → Allow restricted settings; then Accessibility → Installed apps → enable *"Abertura automática do M.A.R.K"* (M.A.R.K automatic launching) when the app guides you (Settings → Accessibility → Installed apps → M.A.R.K → Turn on; on Samsung devices, you may need to *Allow restricted settings* in the app info first). And create each game's shortcut in GameHub once (*Add to desktop*), if it isn't on the home screen yet.
 - **Windows:** download `M.A.R.K-Setup.exe` from the release and run it — assisted installer, per user (no admin), desktop and Start Menu shortcuts, uninstaller, and every DLL in place. If the Microsoft Visual C++ runtime is missing, the installer offers to download the official redistributable straight from Microsoft. A portable single-file `M.A.R.K.exe` is also in the release for whoever prefers it. Since the executables have no commercial signature, SmartScreen will probably warn you on first launch: **More info → Run anyway**.
 
 ## How to build

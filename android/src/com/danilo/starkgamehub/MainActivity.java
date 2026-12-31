@@ -1171,6 +1171,11 @@ public class MainActivity extends Activity {
                 GameHubAutoService.isPortableConsoleEnabled(this);
         final List<String> settingLabels = new ArrayList<String>();
         final List<Integer> settingActions = new ArrayList<Integer>();
+        if (!GameHubAutoService.isRunning()) {
+            settingLabels.add("\u26a0 Abertura automática DESLIGADA: "
+                    + "ative as permissões restritas (toque aqui)");
+            settingActions.add(7);
+        }
         settingLabels.add((showNames ? "\u2713 " : "")
                 + "Mostrar nomes dos jogos");
         settingActions.add(0);
@@ -1231,6 +1236,8 @@ public class MainActivity extends Activity {
                                             + "desligado.");
                         } else if (action == 5) {
                             showSkinDialog();
+                        } else if (action == 7) {
+                            showGameHubAutoGuide(null);
                         } else {
                             showGameHubDiagnostic();
                         }
@@ -2350,11 +2357,8 @@ public class MainActivity extends Activity {
                 || Catalog.PKG_AGBA.equals(emu.pkg);
         if ((retroGameboy || agba)
                 && !GameHubAutoService.isRunning()) {
-            toast("Esse emulador só entra no jogo com a "
-                    + "acessibilidade do M.A.R.K ligada, senhor "
-                    + "Stark: ligue em Configurações do M.A.R.K "
-                    + "\u2192 Abertura automática. Sem ela, ele "
-                    + "abre só na biblioteca dele.");
+            showGameHubAutoGuide(null);
+            return;
         }
         if (tryLaunchWithEmulator(it, emu, uri)) {
             if ((retroGameboy || agba) && !lastAgbaDirectLaunch
@@ -4765,11 +4769,10 @@ public class MainActivity extends Activity {
                 // Ligada nas configurações, mas o serviço não está
                 // rodando: guia honesta em vez de fingir que vai abrir.
                 showGameHubAutoGuide(it);
-            } else if (tryOfficialGameHub(it)) {
-                GameHubAutoService.armPortableConsole(this,
-                        gameHubOfficialPackage(), it.name);
-                markUsed(it);
             } else {
+                // Mark 32: sem acessibilidade, avisar explicitamente
+                // (permissões restritas primeiro) em vez de abrir pela
+                // metade e parar na tela do GameHub.
                 showGameHubAutoGuide(it);
             }
             return;
@@ -4929,27 +4932,29 @@ public class MainActivity extends Activity {
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(configured
                         ? "Abertura automática não respondeu"
-                        : "Abrir direto pelo atalho")
+                        : "\u26a0 Ative as permissões restritas")
                 .setView(dialogMessage(configured
                         ? "Ela está ligada nas configurações, mas o serviço "
                                 + "do M.A.R.K não está rodando agora. Toque em "
                                 + "Abrir configurações, desligue e ligue de "
                                 + "novo \"Abertura automática do M.A.R.K\" "
                                 + "em Apps instalados."
-                        : "Para abrir direto, ative a abertura "
-                                + "automática do M.A.R.K:\n\n"
-                                + "1. Toque em Ativar\n"
-                                + "2. Apps instalados → M.A.R.K → Ativar\n\n"
-                                + (isDefaultHomeApp()
-                                        ? "No modo console, ela abre o "
-                                                + "GameHub e toca no jogo e "
-                                                + "em Jogar lá dentro. "
-                                        : "Ela vai à tela inicial e toca "
-                                                + "no atalho que o GameHub "
-                                                + "criou para o jogo. ")
-                                + "Se o Android travar: Informações do "
-                                + "app → ⋮ → Permitir configurações "
-                                + "restritas."))
+                         : "\u26a0 SEM ISSO O M.A.R.K NÃO FUNCIONA DIREITO.\n\n"
+                                + "A abertura automática do GameHub, do "
+                                + "aGBA/Retro Gameboy e o retorno para a "
+                                + "grade dependem da acessibilidade. "
+                                + "Sem ativar, o jogo pode parar na tela "
+                                + "do emulador/GameHub e não voltar "
+                                + "sozinho.\n\n"
+                                + "FAÇA NESTA ORDEM:\n"
+                                + "1. Configurações do celular \u2192 "
+                                + "Aplicativos \u2192 M.A.R.K \u2192 \u22ee \u2192 Permitir "
+                                + "configurações restritas\n"
+                                + "2. Acessibilidade \u2192 Aplicativos "
+                                + "instalados \u2192 Abertura automática do "
+                                + "M.A.R.K \u2192 ligar\n\n"
+                                + "Toque em Ativar para abrir a "
+                                + "Acessibilidade."))
                 .setPositiveButton(configured ? "Abrir configurações" : "Ativar",
                         new DialogInterface.OnClickListener() {
                     @Override

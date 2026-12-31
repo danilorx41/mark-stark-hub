@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 31 (versionCode 31)
+- Package: `com.danilo.starkgamehub` · Mark 32 (versionCode 32)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -224,3 +224,22 @@ automation taps the already-imported game — the user does not
 need to tap inside the emulator. One-time setup: point aGBA at
 the ROM folder in its Settings → ROM folders. Retro Gameboy
 support from Mark 27 remains.
+
+
+## Mark 32 — N64 recommendation and restricted-settings warning
+
+**Nintendo 64:** M64Plus FZ is the recommended free emulator. It is
+first in the catalog and M.A.R.K launches the ROM directly in it;
+Mupen64Plus AE is also recognized and RetroArch +
+Mupen64Plus-Next is the fallback.
+
+**⚠ Required: allow restricted settings and enable accessibility,
+or M.A.R.K will not work properly.** Automatic GameHub launching,
+aGBA / Retro Gameboy entry and the automatic return to the grid
+depend on the accessibility service. In order: Settings → Apps →
+M.A.R.K → ⋮ → Allow restricted settings; then Accessibility →
+Installed apps → "Abertura automática do M.A.R.K" → turn on.
+Mark 32 shows this warning at the top of M.A.R.K Settings whenever
+the service is off, and when you try a GameHub/aGBA/Retro Gameboy
+game without it, instead of stopping halfway on the other app's
+screen. Full emulator list: [../docs/emulators.md](../docs/emulators.md).

@@ -423,8 +423,9 @@ class Catalog {
         list.add(new SysDef("N64", "N64", "Nintendo 64",
                 "Nintendo - Nintendo 64",
                 "mupen64plus_next_libretro_android.so",
-                "Instale o M64Plus FZ (ou o RetroArch com o core "
-                        + "Mupen64Plus-Next)",
+                "Recomendado para N64: M64Plus FZ (gratuito, abre o jogo "
+                        + "direto pelo M.A.R.K). Alternativa: RetroArch "
+                        + "com o core Mupen64Plus-Next",
                 s("n64", "z64", "v64"),
                 s("n64", "nintendo64"),
                 new EmuDef[]{
