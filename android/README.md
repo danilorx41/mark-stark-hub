@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 27 (versionCode 27)
+- Package: `com.danilo.starkgamehub` · Mark 28 (versionCode 28)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -166,3 +166,19 @@ subscription offers. If the game is not imported yet, M.A.R.K says
 so and asks you to open the emulator once and scan/import the ROM
 folder (Scan Games). The steps are recorded in the copyable launch
 diagnostic.
+
+## Mark 28 — aGBA accepted and preferred
+
+[aGBA](https://github.com/neofodere/agba) — an unofficial, free and
+open-source Android port of mGBA by neofodere/FODSOFT (download:
+https://fodsoft.itch.io/agba; not affiliated with or endorsed by
+the mGBA project or Nintendo) — is accepted for GBA, Game Boy
+Color and Game Boy, and when installed it is the preferred
+automatic choice for those systems. In its current source the
+game activity is not exported to other apps, so M.A.R.K first
+tries that direct route (game activity + deterministic game ID)
+and, when refused, opens aGBA's library and its accessibility
+automation taps the already-imported game — the user does not
+need to tap inside the emulator. One-time setup: point aGBA at
+the ROM folder in its Settings → ROM folders. Retro Gameboy
+support from Mark 27 remains.

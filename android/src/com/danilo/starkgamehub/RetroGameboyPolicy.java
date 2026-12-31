@@ -6,12 +6,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Regras puras da abertura no GBA Emulator: Retro Gameboy.
+ * Regras puras da abertura no Retro Gameboy e no aGBA.
  *
- * Esse emulador não expôs uma rota direta documentada para abrir a
- * ROM (o VIEW do Mark 26 só caía na tela inicial dele), então o
- * M.A.R.K procura o jogo já importado na biblioteca dele e toca
- * nele. Esta classe só decide texto: o que parece ser o jogo, o que
+ * Nenhum dos dois expõe hoje uma rota direta utilizável por outro
+ * app para abrir a ROM (o VIEW do Mark 26 só caía na tela inicial
+ * do Retro Gameboy; a activity de jogo do aGBA não é exportada),
+ * então o M.A.R.K procura o jogo já importado na biblioteca dele
+ * e toca nele. Esta classe só decide texto: o que parece ser o jogo, o que
  * é botão de jogar e o que a automação nunca pode tocar. Fica fora
  * do serviço de acessibilidade para poder ser testada sem aparelho.
  */
@@ -179,7 +180,11 @@ final class RetroGameboyPolicy {
         String[] labels = {"scan games", "scan", "escanear jogos",
                 "escanear", "import games", "importar jogos",
                 "add games", "adicionar jogos", "scan now",
-                "escanear agora"};
+                "escanear agora", "rescan", "no games found",
+                "open settings", "volver a escanear",
+                "no se han encontrado juegos", "abrir ajustes",
+                "reanalyser", "aucun jeu trouve",
+                "ouvrir les parametres"};
         for (String label : labels) {
             if (normalized.equals(label)) return true;
         }
@@ -190,7 +195,8 @@ final class RetroGameboyPolicy {
         if (normalized == null) return false;
         String[] labels = {"search", "buscar", "pesquisar", "procurar",
                 "search games", "buscar jogos", "search game",
-                "buscar jogo"};
+                "buscar jogo", "buscar juegos", "rechercher un jeu",
+                "rechercher"};
         for (String label : labels) {
             if (normalized.equals(label)) return true;
         }

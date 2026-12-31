@@ -28,6 +28,10 @@ import java.util.Set;
  *  retrogb   GBA Emulator: Retro Gameboy: VIEW + automação que
  *            toca no jogo já importado na biblioteca dele (Mark 27;
  *            o VIEW sozinho só caía na tela inicial dele)
+ *  agba      aGBA (port não oficial do mGBA, Mark 28): tenta a
+ *            activity de jogo dele com o ID determinístico da ROM;
+ *            na versão atual ela não é exportada, então cai para a
+ *            biblioteca dele + automação que toca no jogo
  *
  * O M.A.R.K não fornece ROMs, BIOS, chaves nem fontes: só organiza e
  * abre os arquivos que o usuário já tem, nos emuladores que ele
@@ -48,6 +52,10 @@ class Catalog {
     static final String MODE_RETRO_GAMEBOY = "retrogb";
     static final String PKG_RETRO_GAMEBOY =
             "gba.game.emulator.metaverse";
+    static final String MODE_AGBA = "agba";
+    static final String PKG_AGBA = "dev.neofodere.agba";
+    static final String ACT_AGBA =
+            "dev.neofodere.agba.emulator.EmulatorActivity";
 
     /** Sistema ainda não identificado (extensão ambígua sem pista). */
     static final String SYS_UNKNOWN = "JOGO";
@@ -292,10 +300,12 @@ class Catalog {
 
         list.add(new SysDef("GBA", "GBA", "Game Boy Advance",
                 "Nintendo - Game Boy Advance", "mgba_libretro_android.so",
-                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My Boy! ou o Pizza Boy GBA (ou o RetroArch com o core mGBA)",
+                "Instale o aGBA (gratuito, port do mGBA: fodsoft.itch.io/agba), o My Boy! ou o Pizza Boy GBA (ou o RetroArch com o core mGBA)",
                 s("gba", "agb"),
                 s("gba", "gameboyadvance"),
                 new EmuDef[]{
+                        new EmuDef(PKG_AGBA, "aGBA (gratuito, mGBA)",
+                                MODE_AGBA, 9, ACT_AGBA),
                         new EmuDef("com.fastemulator.gba", "My Boy!",
                                 MODE_VIEW, 10),
                         new EmuDef("com.fastemulator.gbafree", "My Boy! Free",
@@ -315,16 +325,20 @@ class Catalog {
                         new Heuristic("gba.emu", MODE_EXPLUS, ACT_EXPLUS),
                         new Heuristic("myboy", MODE_VIEW),
                         new Heuristic("my boy", MODE_VIEW),
+                        new Heuristic("dev.neofodere", MODE_AGBA, ACT_AGBA),
+                        new Heuristic("agba", MODE_AGBA, ACT_AGBA),
                         new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
                         new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));
 
         list.add(new SysDef("GBC", "GBC", "Game Boy Color",
                 "Nintendo - Game Boy Color", "gambatte_libretro_android.so",
-                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
+                "Instale o aGBA (gratuito, port do mGBA: fodsoft.itch.io/agba), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
                 s("gbc", "cgb"),
                 s("gbc", "gameboycolor"),
                 new EmuDef[]{
+                        new EmuDef(PKG_AGBA, "aGBA (gratuito, mGBA)",
+                                MODE_AGBA, 9, ACT_AGBA),
                         new EmuDef("com.fastemulator.gbc", "My OldBoy!",
                                 MODE_VIEW, 10),
                         new EmuDef("com.fastemulator.gbcfree",
@@ -341,16 +355,20 @@ class Catalog {
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
+                        new Heuristic("dev.neofodere", MODE_AGBA, ACT_AGBA),
+                        new Heuristic("agba", MODE_AGBA, ACT_AGBA),
                         new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
                         new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));
 
         list.add(new SysDef("GB", "GB", "Game Boy",
                 "Nintendo - Game Boy", "gambatte_libretro_android.so",
-                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
+                "Instale o aGBA (gratuito, port do mGBA: fodsoft.itch.io/agba), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
                 s("gb", "dmg"),
                 s("gb", "gameboy"),
                 new EmuDef[]{
+                        new EmuDef(PKG_AGBA, "aGBA (gratuito, mGBA)",
+                                MODE_AGBA, 9, ACT_AGBA),
                         new EmuDef("com.fastemulator.gbc", "My OldBoy!",
                                 MODE_VIEW, 10),
                         new EmuDef("com.fastemulator.gbcfree",
@@ -367,6 +385,8 @@ class Catalog {
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
+                        new Heuristic("dev.neofodere", MODE_AGBA, ACT_AGBA),
+                        new Heuristic("agba", MODE_AGBA, ACT_AGBA),
                         new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
                         new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));

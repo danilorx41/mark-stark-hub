@@ -127,6 +127,10 @@ import java.util.concurrent.Executors;
  * durante a sessão —, opção no menu ou desligar o liga/desliga).
  * Desistir de uma chegada ao launcher também não desarma mais: só
  * entra um respiro e a sessão continua para o próximo Home.
+ * Mark 28: aGBA (port não oficial do mGBA) aceito e preferido em
+ * GBA/GBC/GB. A activity de jogo dele não é exportada na versão
+ * atual, então a mesma automação entra pelo jogo na biblioteca
+ * dele, sem o usuário clicar no emulador.
  * Mark 27: GBA Emulator: Retro Gameboy ignora a intent da ROM e
  * abre na tela inicial dele (relato do Mark 26). Automação separada
  * e limitada a esse pacote: procura o jogo já importado na
@@ -186,6 +190,7 @@ public class GameHubAutoService extends AccessibilityService {
     private static final String KEY_RETRO_ARMED_AT =
             "retro_gameboy_armed_at";
     private static final String KEY_RETRO_DIAG = "retro_gameboy_diag";
+    private static final String KEY_RETRO_KIND = "retro_gameboy_kind";
     private static final long RETRO_TIMEOUT_MS = 25000L;
 
     static final String MODE_AUTO = "auto";
@@ -497,6 +502,7 @@ public class GameHubAutoService extends AccessibilityService {
     private String retroName = "";
     private String retroFile = "";
     private String retroPkg = "";
+    private String retroKind = "retrogb"; // retrogb | agba
     private long retroArmedAt = 0L;
     private long retroUntil = 0L;
     private boolean retroSawEmulator = false;
@@ -586,6 +592,12 @@ public class GameHubAutoService extends AccessibilityService {
      */
     static void armRetroGameboy(Context context, String gameName,
                                 String fileName, String pkg) {
+        armRetroGameboy(context, gameName, fileName, pkg, "retrogb");
+    }
+
+    static void armRetroGameboy(Context context, String gameName,
+                                String fileName, String pkg,
+                                String kind) {
         if (gameName == null || gameName.trim().isEmpty()
                 || pkg == null || pkg.isEmpty()) return;
         long now = System.currentTimeMillis();
@@ -594,6 +606,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .putString(KEY_RETRO_FILE,
                         fileName != null ? fileName.trim() : "")
                 .putString(KEY_RETRO_PKG, pkg)
+                .putString(KEY_RETRO_KIND,
+                        kind != null ? kind : "retrogb")
                 .putLong(KEY_RETRO_ARMED_AT, now)
                 .putLong(KEY_RETRO_UNTIL, now + RETRO_TIMEOUT_MS)
                 .apply();
@@ -639,6 +653,10 @@ public class GameHubAutoService extends AccessibilityService {
         retroFile = prefs.getString(KEY_RETRO_FILE, "");
         if (retroFile == null) retroFile = "";
         retroPkg = pkg;
+        retroKind = prefs.getString(KEY_RETRO_KIND, "retrogb");
+        if (retroKind == null || retroKind.isEmpty()) {
+            retroKind = "retrogb";
+        }
         retroArmedAt = armedAt > 0L ? armedAt
                 : System.currentTimeMillis();
         retroUntil = until;
@@ -658,7 +676,9 @@ public class GameHubAutoService extends AccessibilityService {
         retroDiagLines.clear();
         String when = new SimpleDateFormat("dd/MM HH:mm", Locale.ROOT)
                 .format(new Date());
-        retroDiagLines.add("M.A.R.K — Retro Gameboy (última abertura)");
+        retroDiagLines.add("agba".equals(retroKind)
+                ? "M.A.R.K — aGBA (última abertura)"
+                : "M.A.R.K — Retro Gameboy (última abertura)");
         retroDiagLines.add(when + " · jogo: " + retroName
                 + (retroFile.isEmpty() ? ""
                         : " · arquivo: " + retroFile)
@@ -717,20 +737,32 @@ public class GameHubAutoService extends AccessibilityService {
         if (!success) {
             String text;
             if (reason != null && reason.contains("importado")) {
-                text = "Não achei \"" + name + "\" na biblioteca "
-                        + "desse emulador, senhor Stark. Abra ele "
-                        + "uma vez, toque em Scan Games / escanear "
-                        + "para importar a pasta dos jogos, e "
-                        + "depois abra pelo M.A.R.K de novo.";
+                text = "agba".equals(retroKind)
+                        ? "Não achei \"" + name + "\" na biblioteca "
+                                + "do aGBA, senhor Stark. Abra ele uma "
+                                + "vez, em Settings \u2192 ROM folders "
+                                + "aponte a pasta dos jogos de GBA/GBC/GB, "
+                                + "e depois abra pelo M.A.R.K de novo."
+                        : "Não achei \"" + name + "\" na biblioteca "
+                                + "desse emulador, senhor Stark. Abra ele "
+                                + "uma vez, toque em Scan Games / escanear "
+                                + "para importar a pasta dos jogos, e "
+                                + "depois abra pelo M.A.R.K de novo.";
             } else if (reason != null
                     && reason.contains("saiu do emulador")) {
                 text = null; // ele mesmo saiu: sem aviso
             } else {
-                text = "Não consegui entrar em \"" + name
-                        + "\" nesse emulador. Se ele ainda não "
-                        + "importou o jogo, abra o emulador uma vez "
-                        + "e escaneie a pasta (Scan Games). "
-                        + "Diagnóstico no M.A.R.K, em Configurações.";
+                text = "agba".equals(retroKind)
+                        ? "Não consegui entrar em \"" + name
+                                + "\" no aGBA. Confira se a pasta do "
+                                + "jogo está em Settings \u2192 ROM "
+                                + "folders dele. Diagnóstico no M.A.R.K, "
+                                + "em Configurações."
+                        : "Não consegui entrar em \"" + name
+                                + "\" nesse emulador. Se ele ainda não "
+                                + "importou o jogo, abra o emulador uma vez "
+                                + "e escaneie a pasta (Scan Games). "
+                                + "Diagnóstico no M.A.R.K, em Configurações.";
             }
             if (text != null) {
                 Toast.makeText(this, text, Toast.LENGTH_LONG).show();
@@ -1011,7 +1043,8 @@ public class GameHubAutoService extends AccessibilityService {
             List<AccessibilityNodeInfo> nodes) {
         String[] preferred = {"added games", "jogos adicionados",
                 "my games", "meus jogos", "library", "biblioteca",
-                "all games", "todos os jogos"};
+                "all games", "todos os jogos", "all platforms",
+                "todas las plataformas", "toutes les plateformes"};
         for (String wanted : preferred) {
             for (AccessibilityNodeInfo node : nodes) {
                 if (!node.isVisibleToUser() || !node.isEnabled()

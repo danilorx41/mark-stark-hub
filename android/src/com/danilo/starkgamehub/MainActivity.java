@@ -67,6 +67,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.security.MessageDigest;
 import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -138,6 +139,11 @@ public class MainActivity extends Activity {
     private static final String MODE_SWITCH = Catalog.MODE_SWITCH;
     private static final String MODE_RETRO_GAMEBOY =
             Catalog.MODE_RETRO_GAMEBOY;
+    private static final String MODE_AGBA = Catalog.MODE_AGBA;
+    // Mark 28: true se a activity de jogo do aGBA aceitou a intent
+    // direta (versões futuras podem exportá-la); na atual ela não é
+    // exportada e quem entra no jogo é a automação na biblioteca.
+    private boolean lastAgbaDirectLaunch = false;
 
     /** Um emulador reconhecido (conhecido, heurístico ou manual). */
     private static class Emu {
@@ -1585,6 +1591,8 @@ public class MainActivity extends Activity {
         if (MODE_SWITCH.equals(mode)) return "Abre o jogo (Eden/Switch)";
         if (MODE_RETRO_GAMEBOY.equals(mode))
             return "Entra no jogo (Retro Gameboy, automático)";
+        if (MODE_AGBA.equals(mode))
+            return "Entra no jogo (aGBA, automático)";
         if (MODE_OPEN.equals(mode)) return "Só abre o app";
         return "Abre o arquivo do jogo";
     }
@@ -1615,13 +1623,15 @@ public class MainActivity extends Activity {
                                         "Vita3K (title ID)",
                                         "Eden/Switch (arquivo)",
                                         "Retro Gameboy (entra no jogo, automático)",
+                                        "aGBA (entra no jogo, automático)",
                                         "Só abrir o app"
                                 };
                                 final String[] modes = {
                                         MODE_VIEW, MODE_BOOTPATH, MODE_GAMEPATH,
                                         MODE_DOLPHIN, MODE_RETROARCH,
                                         MODE_VITA3K, MODE_SWITCH,
-                                        MODE_RETRO_GAMEBOY, MODE_OPEN
+                                        MODE_RETRO_GAMEBOY, MODE_AGBA,
+                                        MODE_OPEN
                                 };
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("Como o " + app.label + " abre um jogo?")
@@ -2336,23 +2346,28 @@ public class MainActivity extends Activity {
         }
         boolean retroGameboy = MODE_RETRO_GAMEBOY.equals(emu.mode)
                 || Catalog.PKG_RETRO_GAMEBOY.equals(emu.pkg);
-        if (retroGameboy) {
-            // Mark 27: esse emulador ignora o VIEW da ROM e cai na
-            // tela inicial dele. A automação de acessibilidade entra
-            // junto, procura o jogo já importado na biblioteca dele
-            // e toca nele (e em Jogar/Continuar, se aparecer).
-            if (GameHubAutoService.isRunning()) {
-                GameHubAutoService.armRetroGameboy(this, it.name,
-                        fileNameFromUri(uri), emu.pkg);
-            } else {
-                toast("Esse emulador só entra no jogo com a "
-                        + "acessibilidade do M.A.R.K ligada, senhor "
-                        + "Stark: ligue em Configurações do M.A.R.K "
-                        + "\u2192 Abertura automática. Sem ela, ele "
-                        + "abre só na tela inicial dele.");
-            }
+        boolean agba = MODE_AGBA.equals(emu.mode)
+                || Catalog.PKG_AGBA.equals(emu.pkg);
+        if ((retroGameboy || agba)
+                && !GameHubAutoService.isRunning()) {
+            toast("Esse emulador só entra no jogo com a "
+                    + "acessibilidade do M.A.R.K ligada, senhor "
+                    + "Stark: ligue em Configurações do M.A.R.K "
+                    + "\u2192 Abertura automática. Sem ela, ele "
+                    + "abre só na biblioteca dele.");
         }
         if (tryLaunchWithEmulator(it, emu, uri)) {
+            if ((retroGameboy || agba) && !lastAgbaDirectLaunch
+                    && GameHubAutoService.isRunning()) {
+                // Mark 27/28: esses emuladores não abrem a ROM por
+                // intent de outro app. A automação procura o jogo
+                // já importado na biblioteca dele e toca nele (e em
+                // Jogar/Continuar, se aparecer), sem o usuário
+                // precisar clicar no emulador.
+                GameHubAutoService.armRetroGameboy(this, it.name,
+                        fileNameFromUri(uri), emu.pkg,
+                        agba ? "agba" : "retrogb");
+            }
             GameHubAutoService.armPortableConsole(this, emu.pkg, it.name);
             markUsed(it);
         } else {
@@ -2363,6 +2378,7 @@ public class MainActivity extends Activity {
 
     /** Tenta activity conhecida, depois o pacote, depois a intent de lançamento. */
     private boolean tryLaunchWithEmulator(Item it, Emu emu, Uri uri) {
+        lastAgbaDirectLaunch = false;
         List<Intent> attempts = new ArrayList<Intent>();
         for (String activity : emu.activities) {
             attempts.add(buildRomIntent(it, emu, activity, uri));
@@ -2392,9 +2408,11 @@ public class MainActivity extends Activity {
                 attempts.add(open);
             }
         }
-        for (Intent intent : attempts) {
+        for (int i = 0; i < attempts.size(); i++) {
             try {
-                startActivity(intent);
+                startActivity(attempts.get(i));
+                lastAgbaDirectLaunch = MODE_AGBA.equals(emu.mode)
+                        && i < emu.activities.length;
                 return true;
             } catch (Exception ignored) {
             }
@@ -2477,6 +2495,29 @@ public class MainActivity extends Activity {
         return fromName.find() ? fromName.group() : null;
     }
 
+    /** ID do jogo no aGBA: SHA-1("plataforma/nome base"), 8 bytes. */
+    private String agbaGameId(Item it, Uri uri) {
+        String platform = it.system == null ? "gba"
+                : it.system.toLowerCase(Locale.ROOT);
+        String file = fileNameFromUri(uri);
+        int dot = file.lastIndexOf('.');
+        String base = dot > 0 ? file.substring(0, dot) : file;
+        if (base.isEmpty()) base = it.name == null ? "" : it.name;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-1")
+                    .digest((platform + "/" + base)
+                            .getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                sb.append(String.format(Locale.ROOT, "%02x",
+                        digest[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private Intent buildRomIntent(Item it, Emu emu, String activity, Uri uri) {
         Intent intent;
         if (MODE_BOOTPATH.equals(emu.mode)) {
@@ -2526,6 +2567,28 @@ public class MainActivity extends Activity {
             intent.putExtra("LIBRETRO",
                     "/data/data/" + emu.pkg + "/cores/" + core);
             intent.setData(uri);
+        } else if (MODE_AGBA.equals(emu.mode)) {
+            if (activity != null && !activity.isEmpty()) {
+                // Rota direta da fonte do aGBA: EmulatorActivity com
+                // action PLAY e extra GAME = ID determinístico
+                // SHA-1("gba/<nome base>") truncado. Hoje a activity
+                // não é exportada, então outro app recebe recusa e
+                // cai para a biblioteca + automação; se uma versão
+                // futura exportar, entra direto igual PPSSPP/PS2.
+                intent = new Intent("dev.neofodere.agba.PLAY");
+                intent.putExtra("dev.neofodere.agba.GAME",
+                        agbaGameId(it, uri));
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri,
+                        "application/octet-stream");
+                String path = realPathFromUri(uri);
+                if (path != null) {
+                    intent.putExtra("rom", path);
+                    intent.putExtra("path", path);
+                }
+                intent.putExtra("Uri", uri);
+            }
         } else if (MODE_RETRO_GAMEBOY.equals(emu.mode)) {
             // VIEW com a ROM e extras comuns de frontend; quem entra
             // no jogo de verdade é a automação armada no launchRom,

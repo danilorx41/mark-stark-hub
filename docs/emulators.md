@@ -12,7 +12,7 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 27) — 20 systems
+## Android (Mark 28) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -32,9 +32,9 @@ not a guarantee that every fork works.
 | PS1 | DuckStation, ePSXe | `duckstation`, `epsxe`, `fpse` (FPse) | PCSX ReARMed (`pcsx_rearmed`) |
 | Nintendo 3DS | Azahar, Lime3DS, Citra, Citra MMJ, Mandarine | `azahar`, `citra`, `lime3ds`, `mandarine`, `borked3ds`, `panda3ds` | Citra (`citra`) |
 | Nintendo DS | melonDS, DraStic | `melonds`, `drastic` | melonDS DS (`melondsds`) |
-| Game Boy Advance | My Boy!, My Boy! Free, Pizza Boy GBA Pro, Pizza Boy GBA, GBA.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `pizzaboygba`, `gba.emu`, `myboy`, `my boy`, `retro gameboy`, `gba.game.emulator` | mGBA (`mgba`) |
-| Game Boy Color | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
-| Game Boy | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
+| Game Boy Advance | aGBA (free, unofficial mGBA port — preferred), My Boy!, My Boy! Free, Pizza Boy GBA Pro, Pizza Boy GBA, GBA.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `dev.neofodere`, `agba`, `pizzaboygba`, `gba.emu`, `myboy`, `my boy`, `retro gameboy`, `gba.game.emulator` | mGBA (`mgba`) |
+| Game Boy Color | aGBA (free, unofficial mGBA port — preferred), My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `dev.neofodere`, `agba`, `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
+| Game Boy | aGBA (free, unofficial mGBA port — preferred), My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `dev.neofodere`, `agba`, `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
 | SNES | Snes9x EX+ | `snes9x` | Snes9x (`snes9x`) |
 | NES | NES.emu | `nes.emu`, `nesemu` | FCEUmm (`fceumm`) |
 | Nintendo 64 | M64Plus FZ, Mupen64Plus AE | `mupen64`, `m64plus` | Mupen64Plus-Next (`mupen64plus_next`) |
@@ -59,10 +59,20 @@ Notes:
 - **Nintendo Switch** is heavy on a phone: Eden and its relatives need
   keys/firmware from your own Switch, and only light games have a
   chance on a mid-range phone.
-- **GBA Emulator: Retro Gameboy** (Metaverse Labs) is a free option
-  for GBA, GBC and GB, with ads and in-app purchases; M.A.R.K
-  recommends it in the install hint for those systems (since
-  Mark 26). It ignores the ROM intent and opens on its home
+- **aGBA** is the recommended free option for GBA, GBC and GB
+  since Mark 28: an unofficial, free and open-source Android port
+  of mGBA by neofodere/FODSOFT
+  ([source](https://github.com/neofodere/agba),
+  [download](https://fodsoft.itch.io/agba); not affiliated with or
+  endorsed by the mGBA project or Nintendo). When installed it is
+  the preferred automatic choice for those systems. Its game
+  activity is not exported to other apps in the current source,
+  so M.A.R.K tries that direct route first and otherwise opens
+  aGBA's library and taps the already-imported game for you —
+  point aGBA at your ROM folder once (Settings → ROM folders).
+- **GBA Emulator: Retro Gameboy** (Metaverse Labs) is another free
+  option for GBA, GBC and GB, with ads and in-app purchases
+  (accepted since Mark 26). It ignores the ROM intent and opens on its home
   screen, so since Mark 27 M.A.R.K's accessibility automation
   finds the game already imported in its library by name, taps it
   and taps Play/Resume/Continue if shown — never ads, purchases or
