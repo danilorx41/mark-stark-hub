@@ -8,9 +8,12 @@ although both versions still let you point a system at an emulator of
 your own choice (see "Any other emulator" below).
 
 M.A.R.K provides **no ROMs, BIOS files, keys or firmware**, and it does
-not download emulators. You bring your own games and install the
-emulators yourself; M.A.R.K only organizes the library and launches
-each game in the emulator you have.
+not download or install emulators by itself. Since Mark 35 the
+console folder menu links each console to its recommended emulator
+on the Play Store or the project's official page (see "Installing
+from the folder menu" below); you confirm the install there, bring
+your own games, and M.A.R.K organizes the library and launches each
+game in the emulator you have.
 
 > **⚠ Required on Android: allow restricted settings and enable
 > accessibility, or M.A.R.K will not work properly.** Automatic
@@ -22,7 +25,7 @@ each game in the emulator you have.
 > turn on**. Without it, games can stop on the emulator/GameHub
 > screen and will not return to the grid by themselves.
 
-## Android (Mark 32) — 20 systems
+## Android (Mark 35) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -55,7 +58,7 @@ not a guarantee that every fork works.
 | Sega 32X | — none confirmed | — | **PicoDrive only** (`picodrive`) |
 | Master System | MD.emu | `md.emu`, `mdemu` | Genesis Plus GX (`genesis_plus_gx`) |
 | Sega Saturn | Yaba Sanshiro 2 Pro, Yaba Sanshiro 2 | `yabasanshiro`, `yabause`, `saturn.emu` | YabaSanshiro (`yabasanshiro`) |
-| Sega Dreamcast | Flycast | `flycast`, `redream` | Flycast (`flycast`) |
+| Sega Dreamcast | Flycast, Redream | `flycast`, `redream` | Flycast (`flycast`) |
 
 Notes:
 
@@ -105,6 +108,33 @@ Notes:
   warns with the exact core name instead of leaving you on a black
   screen.
 
+### Installing from the folder menu (Mark 35)
+
+Every console card in the folder menu shows whether an emulator for
+that console is installed (*"✓ <name>"*) or not (*"Sem emulador
+ainda"*), and all 20 consoles appear even with no games yet. The
+**"⬇ Instalar emulador"** button on a card with no emulator opens
+the recommended free emulator's Play Store listing — or its
+official page where there is no Play Store listing: aGBA
+([fodsoft.itch.io/agba](https://fodsoft.itch.io/agba)), Vita3K
+([vita3k.org/download](https://vita3k.org/download)) and Eden
+([eden-emu.dev](https://eden-emu.dev/)). Long-pressing a card, the
+**"Emuladores"** button on a card that already has one, or the chip
+inside a console folder lists every installable option for that
+console with the recommended free one starred; tapping an installed
+one makes it the default (switching), and **"⬇ Instalar"** on a
+missing one opens its store/official page. Paid (PPSSPP Gold,
+ePSXe, NES.emu, MD.emu) and ad-supported (DamonPS2, GBA Emulator:
+Retro Gameboy) options are labeled as such. Recommended free
+emulator per console: PPSSPP (PSP), Vita3K (PS Vita), ARMSX2 (PS2),
+DuckStation (PS1), Azahar (3DS), melonDS (DS), aGBA (GBA/GBC/GB),
+Snes9x EX+ (SNES), RetroArch + FCEUmm (NES), M64Plus FZ (N64),
+Dolphin (GameCube/Wii), Eden (Switch), RetroArch + Genesis Plus GX
+(Mega Drive/Master System), RetroArch + PicoDrive (32X), Yaba
+Sanshiro 2 (Saturn), Flycast (Dreamcast). M.A.R.K never installs
+anything by itself and never links APK download sites; the card
+state refreshes when you return from the store.
+
 ### PC-game launchers on Android
 
 PC games on the phone are launched through one of these host apps,
@@ -152,7 +182,7 @@ a plain argument, with only two known special cases: Dolphin gets
 | Sega 32X | ares |
 | Master System | ares |
 | Sega Saturn | ares |
-| Sega Dreamcast | Flycast |
+| Sega Dreamcast | Flycast, Redream |
 
 Notes:
 

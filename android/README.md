@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 33 (versionCode 33)
+- Package: `com.danilo.starkgamehub` · Mark 35 (versionCode 35)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -291,3 +291,37 @@ re-enable it. Search, favorites, recents, Dreamcast multi-part
 grouping, near-instant emulator entry, automatic return, the
 GameHub loading screen and the restricted-settings warning are
 unchanged.
+
+## Mark 35 — install emulators from the console folder menu
+
+Every console card in the folder menu now shows its emulator state
+and carries an install button. All 20 catalog consoles appear in the
+menu even with zero games, so an emulator can be installed before the
+first ROM is added:
+
+- No emulator detected for the console: the card reads
+  *"Sem emulador ainda"* (No emulator yet) and the
+  **"⬇ Instalar emulador"** (Install emulator) button opens the
+  Play Store — or the project's official page where there is no Play
+  Store listing (aGBA on itch.io, Vita3K at vita3k.org, Eden at
+  eden-emu.dev) — for the recommended free emulator of that console.
+- An emulator is installed: the card shows *"✓ <name>"* and an
+  **"Emuladores"** (Emulators) button. Long-pressing the card does
+  the same. Inside a console folder, a chip at the top right reads
+  *"⬇ Instalar emulador"* or *"Emuladores ✓"*.
+- The emulator list for a console stars the recommended free option
+  (PPSSPP, ARMSX2, DuckStation, Azahar, melonDS, aGBA, Snes9x EX+,
+  M64Plus FZ, Dolphin, Flycast, Yaba Sanshiro 2, Vita3K, Eden, or
+  RetroArch with the right core where that is the free route), marks
+  installed ones with ✓, and tapping an installed one makes it the
+  default for that console — that is how you switch. Tapping
+  **"⬇ Instalar"** on a missing one opens its Play Store listing or
+  official page. Paid and ad-supported options are labeled as such.
+- M.A.R.K never installs anything by itself and never links APK
+  download sites; you confirm the install in the store/official
+  page, and the card state refreshes when you return. Redream is now
+  also a recognized dedicated Dreamcast emulator alongside Flycast.
+
+Console folders, Dreamcast multi-part grouping, near-instant entry,
+automatic return, the GameHub loading screen and the
+restricted-settings warning are unchanged.

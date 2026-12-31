@@ -590,6 +590,8 @@ class Catalog {
                 new EmuDef[]{
                         new EmuDef("com.flycast.emulator", "Flycast",
                                 MODE_VIEW, 10),
+                        new EmuDef("io.recompiled.redream", "Redream",
+                                MODE_VIEW, 11),
                 },
                 new Heuristic[]{
                         new Heuristic("flycast", MODE_VIEW),
@@ -619,6 +621,196 @@ class Catalog {
     static String fullName(String id) {
         SysDef def = byId(id);
         return def != null ? def.full : displayName(id);
+    }
+
+    // ------------------------------------------------- instalar emulador
+
+    /**
+     * Uma opção instalável de emulador (Mark 35): o botão no menu de
+     * pastas leva à Play Store ou à página oficial do projeto —
+     * nunca a site de APK duvidoso — e quem instala é o usuário.
+     * pkgs são os pacotes que contam como "já instalado" (variantes
+     * do mesmo emulador); url é a loja/página oficial.
+     */
+    static class InstallOption {
+        final String label;
+        final String[] pkgs;
+        final String url;
+        final String note;
+        final boolean recommended;
+
+        InstallOption(String label, String[] pkgs, String url,
+                      String note, boolean recommended) {
+            this.label = label;
+            this.pkgs = pkgs;
+            this.url = url;
+            this.note = note;
+            this.recommended = recommended;
+        }
+    }
+
+    private static String play(String pkg) {
+        return "https://play.google.com/store/apps/details?id=" + pkg;
+    }
+
+    private static InstallOption opt(String label, String url,
+                                     String note, boolean recommended,
+                                     String... pkgs) {
+        return new InstallOption(label, pkgs, url, note, recommended);
+    }
+
+    private static void addRetroArch(List<InstallOption> out, SysDef def,
+                                     boolean recommended) {
+        if (def == null || def.retroCore == null) return;
+        String core = def.retroCore
+                .replace("_libretro_android.so", "");
+        out.add(opt("RetroArch (core " + core + ")",
+                play("com.retroarch.aarch64"),
+                "gratuito · Play Store · baixe o core " + core
+                        + " dentro dele (Online Updater)",
+                recommended, RETROARCH_PKGS));
+    }
+
+    private static List<InstallOption> gameBoyOptions(boolean advance) {
+        List<InstallOption> out = new ArrayList<InstallOption>();
+        out.add(opt("aGBA (port do mGBA)", "https://fodsoft.itch.io/agba",
+                "gratuito · página oficial do projeto", true, PKG_AGBA));
+        if (advance) {
+            out.add(opt("My Boy! Free", play("com.fastemulator.gbafree"),
+                    "gratuito · Play Store", false,
+                    "com.fastemulator.gbafree", "com.fastemulator.gba"));
+            out.add(opt("Pizza Boy GBA", play("it.dbtecno.pizzaboygba"),
+                    "gratuito · Play Store", false,
+                    "it.dbtecno.pizzaboygba", "it.dbtecno.pizzaboygbapro"));
+        } else {
+            out.add(opt("My OldBoy! Free",
+                    play("com.fastemulator.gbcfree"),
+                    "gratuito · Play Store", false,
+                    "com.fastemulator.gbcfree", "com.fastemulator.gbc"));
+            out.add(opt("Pizza Boy GBC", play("it.dbtecno.pizzaboy"),
+                    "gratuito · Play Store", false, "it.dbtecno.pizzaboy"));
+        }
+        out.add(opt("GBA Emulator: Retro Gameboy",
+                play(PKG_RETRO_GAMEBOY),
+                "gratuito, com anúncios · Play Store", false,
+                PKG_RETRO_GAMEBOY));
+        return out;
+    }
+
+    /**
+     * Opções instaláveis do sistema, recomendado gratuito primeiro.
+     * Só Play Store ou página oficial verificável; emulador aceito
+     * sem loja/página oficial confirmada não ganha botão de instalar
+     * (continua reconhecido se já estiver no aparelho).
+     */
+    static List<InstallOption> installOptions(String systemId) {
+        List<InstallOption> out = new ArrayList<InstallOption>();
+        SysDef def = byId(systemId);
+        if (def == null) return out;
+        String id = def.id;
+        if ("PSP".equals(id)) {
+            out.add(opt("PPSSPP", play("org.ppsspp.ppsspp"),
+                    "gratuito · Play Store", true, "org.ppsspp.ppsspp",
+                    "org.ppsspp.ppsspplegacy"));
+            out.add(opt("PPSSPP Gold", play("org.ppsspp.ppssppgold"),
+                    "pago (apoia o projeto) · Play Store", false,
+                    "org.ppsspp.ppssppgold"));
+        } else if ("VITA".equals(id)) {
+            out.add(opt("Vita3K", "https://vita3k.org/download",
+                    "gratuito · página oficial (Android Nightlies)",
+                    true, "org.vita3k.emulator", "com.sbro.emucorev"));
+        } else if ("PS2".equals(id)) {
+            out.add(opt("ARMSX2", play("come.nanodata.armsx2"),
+                    "gratuito · Play Store", true,
+                    "come.nanodata.armsx2", "com.armsx2",
+                    "come.nanodata.armsx2.debug"));
+            out.add(opt("Play!", play("org.purei.play"),
+                    "gratuito · Play Store", false, "org.purei.play"));
+            out.add(opt("DamonPS2", play("com.damonplay.damonps2.free"),
+                    "gratuito, com anúncios · Play Store", false,
+                    "com.damonplay.damonps2.free"));
+        } else if ("PS1".equals(id)) {
+            out.add(opt("DuckStation",
+                    play("com.github.stenzek.duckstation"),
+                    "gratuito · Play Store", true,
+                    "com.github.stenzek.duckstation"));
+            out.add(opt("ePSXe", play("com.epsxe.ePSXe"),
+                    "pago · Play Store", false, "com.epsxe.ePSXe"));
+        } else if ("3DS".equals(id)) {
+            // Na Play Store o Azahar usa o pacote antigo do Lime3DS;
+            // a versão do site oficial usa org.azahar_emu.azahar.
+            out.add(opt("Azahar", play("io.github.lime3ds.android"),
+                    "gratuito · Play Store", true,
+                    "io.github.lime3ds.android", "org.azahar_emu.azahar"));
+        } else if ("NDS".equals(id)) {
+            out.add(opt("melonDS", play("me.magnum.melonds"),
+                    "gratuito · Play Store", true, "me.magnum.melonds"));
+            out.add(opt("DraStic", play("com.dsemu.drastic"),
+                    "gratuito · Play Store", false, "com.dsemu.drastic"));
+        } else if ("GBA".equals(id)) {
+            out.addAll(gameBoyOptions(true));
+        } else if ("GBC".equals(id) || "GB".equals(id)) {
+            out.addAll(gameBoyOptions(false));
+        } else if ("SNES".equals(id)) {
+            out.add(opt("Snes9x EX+", play("com.explusalpha.Snes9xPlus"),
+                    "gratuito · Play Store", true,
+                    "com.explusalpha.Snes9xPlus"));
+        } else if ("NES".equals(id)) {
+            addRetroArch(out, def, true);
+            out.add(opt("NES.emu", play("com.explusalpha.NesEmu"),
+                    "pago · Play Store", false, "com.explusalpha.NesEmu"));
+            return out;
+        } else if ("N64".equals(id)) {
+            out.add(opt("M64Plus FZ",
+                    play("org.mupen64plusae.v3.fzurita"),
+                    "gratuito · Play Store · abre o jogo direto", true,
+                    "org.mupen64plusae.v3.fzurita",
+                    "paulscode.android.mupen64plus"));
+        } else if ("GC".equals(id) || "WII".equals(id)) {
+            out.add(opt("Dolphin", play("org.dolphinemu.dolphinemu"),
+                    "gratuito · Play Store", true,
+                    "org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr",
+                    "org.mm.jr"));
+        } else if ("SWITCH".equals(id)) {
+            out.add(opt("Eden", "https://eden-emu.dev/",
+                    "gratuito · página oficial (não está na Play Store)",
+                    true, "dev.eden.eden_emulator",
+                    "dev.eden.eden_emulator.nightly",
+                    "dev.edenex.eden_emulator",
+                    "dev.legacy.eden_emulator",
+                    "org.sudachi.sudachi_emu", "org.yuzu.yuzu_emu"));
+        } else if ("MD".equals(id) || "SMS".equals(id)) {
+            addRetroArch(out, def, true);
+            out.add(opt("MD.emu", play("com.explusalpha.MdEmu"),
+                    "pago · Play Store", false, "com.explusalpha.MdEmu"));
+            return out;
+        } else if ("32X".equals(id)) {
+            addRetroArch(out, def, true);
+            return out;
+        } else if ("SATURN".equals(id)) {
+            out.add(opt("Yaba Sanshiro 2",
+                    play("org.devmiyax.yabasanshioro2"),
+                    "gratuito · Play Store", true,
+                    "org.devmiyax.yabasanshioro2",
+                    "org.devmiyax.yabasanshioro2.pro"));
+        } else if ("DC".equals(id)) {
+            out.add(opt("Flycast", play("com.flycast.emulator"),
+                    "gratuito · Play Store", true, "com.flycast.emulator"));
+            out.add(opt("Redream", play("io.recompiled.redream"),
+                    "gratuito · Play Store", false,
+                    "io.recompiled.redream"));
+        }
+        addRetroArch(out, def, false);
+        return out;
+    }
+
+    /** Opção recomendada do sistema, ou null fora do catálogo. */
+    static InstallOption recommendedInstall(String systemId) {
+        for (InstallOption option : installOptions(systemId)) {
+            if (option.recommended) return option;
+        }
+        List<InstallOption> options = installOptions(systemId);
+        return options.isEmpty() ? null : options.get(0);
     }
 
     // ------------------------------------------------------------ detecção

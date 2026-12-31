@@ -248,6 +248,8 @@ public class MainActivity extends Activity {
     private int hubColumns = 3;
     private LinearLayout hubSearchBar;
     private TextView hubFolderChip;
+    // Mark 35: chip de emuladores dentro da pasta do console.
+    private TextView hubEmuChip;
     // Mark 34: menu de pastas estilo console, visível na tela principal.
     private HorizontalScrollView hubFolderScroll;
     private LinearLayout hubFolderRow;
@@ -525,7 +527,13 @@ public class MainActivity extends Activity {
             expectExternalReturn = false;
         }
         if (backgroundView != null) backgroundView.setPaused(false);
-        if (!onPickerScreen && pruneUninstalledApps()) refreshHubGrid();
+        // Mark 35: voltar da Play Store/página oficial atualiza o
+        // estado "instalado" nos cartões e no chip da pasta.
+        invalidateEmulators();
+        if (!onPickerScreen && (pruneUninstalledApps()
+                || isFolderRoot() || openFolder != null)) {
+            refreshHubGrid();
+        }
         // Ao voltar do GameHub: resultado do ensinar ou oferta de ensinar
         // depois de uma abertura automática que não deu certo.
         mainHandler.postDelayed(new Runnable() {
@@ -1040,6 +1048,26 @@ public class MainActivity extends Activity {
         });
         hubFolderChip.setVisibility(View.GONE);
         root.addView(hubFolderChip, chipLp);
+
+        // Mark 35: dentro da pasta, instalar/ver emuladores do console
+        // sem sair do menu. O texto muda conforme já há emulador ou não.
+        hubEmuChip = text("", 13, ACCENT_DARK, true);
+        hubEmuChip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        hubEmuChip.setBackground(rounded(ACCENT, 0, 18));
+        hubEmuChip.setElevation(dp(6));
+        FrameLayout.LayoutParams emuChipLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        emuChipLp.setMargins(0, dp(12), dp(12), 0);
+        hubEmuChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (openFolder != null) {
+                    showEmulatorInstallDialog(openFolder);
+                }
+            }
+        });
+        hubEmuChip.setVisibility(View.GONE);
+        root.addView(hubEmuChip, emuChipLp);
 
         // Mark 34: fileira horizontal de pastas de consoles, estilo
         // menu de console — cartões grandes arredondados, o
@@ -2118,12 +2146,15 @@ public class MainActivity extends Activity {
             entry.color = Color.parseColor("#0F766E");
             out.add(entry);
         }
+        // Mark 35: todos os consoles do catálogo aparecem no menu,
+        // mesmo sem jogo ainda — é da pasta que se instala o
+        // emulador daquele console.
         for (Catalog.SysDef def : Catalog.all()) {
             Integer count = counts.get(def.id);
-            if (count == null) continue;
             FolderEntry entry = new FolderEntry();
             entry.key = def.id; entry.label = def.full;
-            entry.shortLabel = def.display; entry.count = count;
+            entry.shortLabel = def.display;
+            entry.count = count == null ? 0 : count;
             entry.color = folderColor(def.id);
             out.add(entry);
         }
@@ -2142,12 +2173,164 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    // ------------------------------------------------- Mark 35: instalar
+
+    /** Pacote instalado de uma opção, ou null se nenhum variant está. */
+    private String installedOptionPkg(Catalog.InstallOption option) {
+        if (option == null) return null;
+        for (String pkg : option.pkgs) {
+            if (isInstalled(pkg)) return pkg;
+        }
+        return null;
+    }
+
+    /** Emulador efetivo do sistema (padrão escolhido ou 1º detectado). */
+    private Emu effectiveEmulator(String system) {
+        List<Emu> emus = emulatorsForSystem(system);
+        if (emus.isEmpty()) return null;
+        String def = prefs.getString("emu_default_" + system, "");
+        for (Emu emu : emus) {
+            if (emu.pkg.equals(def)) return emu;
+        }
+        return emus.get(0);
+    }
+
+    /**
+     * Abre a Play Store ou a página oficial do emulador. Quem instala
+     * é o usuário, tocando lá; ao voltar, o estado do cartão atualiza
+     * (onResume invalida a detecção e redesenha o menu).
+     */
+    private void openInstallOption(Catalog.InstallOption option) {
+        if (option == null || option.url == null) return;
+        String url = option.url;
+        try {
+            if (url.startsWith("https://play.google.com/store/apps/details?id=")) {
+                String pkg = url.substring(url.indexOf("id=") + 3);
+                Intent market = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("market://details?id=" + pkg));
+                market.setPackage("com.android.vending");
+                market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(market);
+                    toast("Instale o " + option.label
+                            + " e volte, senhor Stark.");
+                    return;
+                } catch (Exception ignored) {
+                    // Sem Play Store: cai para a página web da loja.
+                }
+            }
+            Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(web);
+            toast("Instale o " + option.label + " e volte, senhor Stark.");
+        } catch (Exception e) {
+            toast("Não consegui abrir a página do " + option.label + ".");
+        }
+    }
+
+    /**
+     * Lista de emuladores aceitos do console, do menu de pastas:
+     * recomendado gratuito em destaque, ✓ no instalado (tocar vira o
+     * padrão/troca), "Instalar" nos outros leva à loja/página oficial.
+     */
+    private void showEmulatorInstallDialog(final String system) {
+        Catalog.SysDef def = Catalog.byId(system);
+        if (def == null) return;
+        invalidateEmulators();
+        final List<Catalog.InstallOption> options =
+                Catalog.installOptions(system);
+        Emu effective = effectiveEmulator(system);
+        final String effectivePkg = effective != null ? effective.pkg : "";
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView sub = text("Toque num emulador não instalado para abrir "
+                + "a Play Store ou a página oficial dele. Toque num já "
+                + "instalado para ele virar o padrão de " + def.display
+                + ". O M.A.R.K não instala sozinho.", 12, MUTED, false);
+        sub.setPadding(0, 0, 0, dp(10));
+        content.addView(sub);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (final Catalog.InstallOption option : options) {
+            final String installedPkg = installedOptionPkg(option);
+            boolean installed = installedPkg != null;
+            boolean isDefault = installed
+                    && installedPkg.equals(effectivePkg);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackground(rounded(Color.argb(215, 27, 28, 32),
+                    option.recommended || isDefault ? ACCENT : CARD_BORDER,
+                    16));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.setMargins(0, 0, 0, dp(8));
+            row.setLayoutParams(rowLp);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.addView(text((option.recommended ? "★ " : "")
+                    + option.label, 15, TEXT, option.recommended));
+            texts.addView(text((option.recommended
+                    ? "Recomendado · " : "") + option.note, 11, MUTED,
+                    false));
+            row.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView action = text(installed
+                    ? (isDefault ? "✓ Padrão" : "✓ Usar este")
+                    : "⬇ Instalar", 13,
+                    installed ? ACCENT : ACCENT_DARK, true);
+            action.setGravity(Gravity.CENTER);
+            action.setPadding(dp(12), dp(8), dp(12), dp(8));
+            if (!installed) {
+                action.setBackground(rounded(ACCENT, 0, 18));
+            }
+            row.addView(action);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (installedPkg != null) {
+                        prefs.edit().putString("emu_default_" + system,
+                                installedPkg).apply();
+                        toast(option.label + " é o emulador padrão de "
+                                + Catalog.displayName(system)
+                                + ", senhor Stark.");
+                        if (holder[0] != null) holder[0].dismiss();
+                        refreshHubGrid();
+                    } else {
+                        if (holder[0] != null) holder[0].dismiss();
+                        openInstallOption(option);
+                    }
+                }
+            });
+            content.addView(row);
+        }
+        if (options.isEmpty()) {
+            content.addView(text(def.installHint + ".", 13, MUTED, false));
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Emuladores de " + def.full)
+                .setView(scroll)
+                .setNegativeButton("Fechar", null)
+                .create();
+        holder[0] = dialog;
+        dialog.show();
+    }
+
     private View folderCard(final FolderEntry entry, boolean selected) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        int width = selected ? dp(196) : dp(164);
-        int height = selected ? dp(248) : dp(216);
+        int width = selected ? dp(204) : dp(172);
+        int height = selected ? dp(320) : dp(288);
         card.setPadding(dp(14), dp(14), dp(14), dp(14));
         card.setBackground(rounded(
                 selected ? Color.argb(240, 38, 40, 48)
@@ -2159,25 +2342,82 @@ public class MainActivity extends Activity {
         card.setContentDescription(entry.label + ", " + entry.count
                 + (entry.count == 1 ? " jogo" : " jogos"));
 
-        TextView icon = text(entry.shortLabel, selected ? 34 : 28,
+        TextView icon = text(entry.shortLabel, selected ? 32 : 27,
                 Color.WHITE, true);
         icon.setGravity(Gravity.CENTER);
         icon.setBackground(rounded(entry.color, 0, 22));
         card.addView(icon, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                selected ? dp(128) : dp(108)));
+                selected ? dp(104) : dp(88)));
 
-        TextView name = text(entry.label, selected ? 17 : 15, TEXT, true);
+        TextView name = text(entry.label, selected ? 16 : 14, TEXT, true);
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(0, dp(12), 0, 0);
+        name.setPadding(0, dp(10), 0, 0);
         card.addView(name);
         TextView count = text(entry.count
                 + (entry.count == 1 ? " jogo" : " jogos"), 13, MUTED,
                 false);
         count.setGravity(Gravity.CENTER);
         card.addView(count);
+
+        // Mark 35: estado do emulador + botão de instalar no próprio
+        // cartão do console (só consoles do catálogo têm emulador).
+        final Catalog.SysDef def = Catalog.byId(entry.key);
+        if (def != null) {
+            Emu effective = effectiveEmulator(entry.key);
+            Catalog.InstallOption recommended =
+                    Catalog.recommendedInstall(entry.key);
+            TextView emuState = text(effective != null
+                    ? "✓ " + effective.label
+                    : "Sem emulador ainda", 12,
+                    effective != null ? ACCENT : MUTED, false);
+            emuState.setGravity(Gravity.CENTER);
+            emuState.setMaxLines(1);
+            emuState.setEllipsize(TextUtils.TruncateAt.END);
+            emuState.setPadding(0, dp(6), 0, dp(8));
+            card.addView(emuState, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final boolean needsInstall = effective == null;
+            TextView install = text(needsInstall
+                    ? "⬇ Instalar emulador" : "Emuladores", 13,
+                    needsInstall ? ACCENT_DARK : TEXT, true);
+            install.setGravity(Gravity.CENTER);
+            install.setPadding(dp(10), dp(9), dp(10), dp(9));
+            install.setBackground(rounded(
+                    needsInstall ? ACCENT
+                            : Color.argb(200, 38, 40, 48),
+                    needsInstall ? 0 : CARD_BORDER, 18));
+            install.setContentDescription(needsInstall && recommended != null
+                    ? "Instalar " + recommended.label
+                    : "Ver emuladores de " + def.display);
+            install.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    // Sem emulador: direto para a loja/página do
+                    // recomendado. Com emulador: lista para trocar/ver
+                    // os outros aceitos. Segurar o cartão também lista.
+                    Catalog.InstallOption rec =
+                            Catalog.recommendedInstall(entry.key);
+                    if (needsInstall && rec != null) {
+                        openInstallOption(rec);
+                    } else {
+                        showEmulatorInstallDialog(entry.key);
+                    }
+                }
+            });
+            card.addView(install, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            card.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    showEmulatorInstallDialog(entry.key);
+                    return true;
+                }
+            });
+        }
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 width, height);
@@ -2287,6 +2527,17 @@ public class MainActivity extends Activity {
                 hubFolderChip.setVisibility(View.VISIBLE);
             } else {
                 hubFolderChip.setVisibility(View.GONE);
+            }
+        }
+        // Mark 35: chip de emuladores dentro da pasta do console.
+        if (hubEmuChip != null) {
+            if (openFolder != null
+                    && Catalog.byId(openFolder) != null) {
+                hubEmuChip.setText(effectiveEmulator(openFolder) == null
+                        ? "\u2b07 Instalar emulador" : "Emuladores \u2713");
+                hubEmuChip.setVisibility(View.VISIBLE);
+            } else {
+                hubEmuChip.setVisibility(View.GONE);
             }
         }
 
