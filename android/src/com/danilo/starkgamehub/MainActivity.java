@@ -248,6 +248,12 @@ public class MainActivity extends Activity {
     private int hubColumns = 3;
     private LinearLayout hubSearchBar;
     private TextView hubFolderChip;
+    // Mark 34: menu de pastas estilo console, visível na tela principal.
+    private HorizontalScrollView hubFolderScroll;
+    private LinearLayout hubFolderRow;
+    private TextView hubFolderTitle;
+    private TextView hubFoldersButton;
+    private String selectedFolderKey = null;
     private EditText hubSearchField;
     private List<Emu> detectedEmus = null;
     private TextView hubEmpty;
@@ -279,6 +285,14 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         pm = getPackageManager();
         prefs = getSharedPreferences("hub", MODE_PRIVATE);
+        // Mark 34: na primeira abertura desta versão as pastas de
+        // consoles já aparecem ligadas (no Mark 33 a opção ficava
+        // escondida e desligada em Configurações). Depois disso a
+        // escolha do usuário manda: desligar continua desligado.
+        if (!prefs.getBoolean("mark34_folders_intro", false)) {
+            prefs.edit().putBoolean("console_folders", true)
+                    .putBoolean("mark34_folders_intro", true).apply();
+        }
         loadItems();
         showHub();
         // Abertura fria pelo ícone (primeira vez, depois de fechar
@@ -1026,6 +1040,73 @@ public class MainActivity extends Activity {
         });
         hubFolderChip.setVisibility(View.GONE);
         root.addView(hubFolderChip, chipLp);
+
+        // Mark 34: fileira horizontal de pastas de consoles, estilo
+        // menu de console — cartões grandes arredondados, o
+        // selecionado maior e em destaque, rolagem lateral.
+        hubFolderTitle = text("Pastas de consoles", 22, TEXT, true);
+        hubFolderTitle.setPadding(dp(20), dp(18), dp(20), dp(4));
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        hubFolderTitle.setVisibility(View.GONE);
+        root.addView(hubFolderTitle, titleLp);
+
+        hubFolderRow = new LinearLayout(this);
+        hubFolderRow.setOrientation(LinearLayout.HORIZONTAL);
+        hubFolderRow.setGravity(Gravity.CENTER_VERTICAL);
+        hubFolderRow.setPadding(dp(20), dp(12), dp(20), dp(12));
+        hubFolderScroll = new HorizontalScrollView(this);
+        hubFolderScroll.setHorizontalScrollBarEnabled(false);
+        hubFolderScroll.setFillViewport(true);
+        hubFolderScroll.addView(hubFolderRow,
+                new HorizontalScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams scrollLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        scrollLp.setMargins(0, dp(56), 0, dp(76));
+        hubFolderScroll.setVisibility(View.GONE);
+        root.addView(hubFolderScroll, scrollLp);
+
+        // Botão sempre visível na tela principal: ninguém precisa
+        // caçar a opção em Configurações para achar as pastas.
+        hubFoldersButton = text("\u25a6 Pastas de consoles", 14,
+                ACCENT_DARK, true);
+        hubFoldersButton.setGravity(Gravity.CENTER);
+        hubFoldersButton.setPadding(dp(16), dp(12), dp(16), dp(12));
+        hubFoldersButton.setBackground(rounded(ACCENT, 0, 24));
+        hubFoldersButton.setElevation(dp(6));
+        FrameLayout.LayoutParams foldersLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
+                Gravity.BOTTOM | Gravity.START);
+        foldersLp.setMargins(dp(16), 0, 0, dp(16));
+        hubFoldersButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isFolderRoot()) {
+                    prefs.edit().putBoolean("console_folders", false)
+                            .apply();
+                    openFolder = null;
+                    filter = FILTER_ALL;
+                } else {
+                    prefs.edit().putBoolean("console_folders", true)
+                            .apply();
+                    openFolder = null;
+                    filter = FILTER_ALL;
+                    hubQuery = "";
+                    if (hubSearchField != null) {
+                        hubSearchField.setText("");
+                    }
+                    if (hubSearchBar != null) {
+                        hubSearchBar.setVisibility(View.GONE);
+                    }
+                    hideKeyboard();
+                }
+                refreshHubGrid();
+            }
+        });
+        root.addView(hubFoldersButton, foldersLp);
 
         // A bolinha: pequena, no canto inferior, abre o menu com tudo.
         TextView ball = text("≡", 20, ACCENT_DARK, true);
@@ -2061,33 +2142,67 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private View folderCard(FolderEntry entry) {
+    private View folderCard(final FolderEntry entry, boolean selected) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        int width = selected ? dp(196) : dp(164);
+        int height = selected ? dp(248) : dp(216);
         card.setPadding(dp(14), dp(14), dp(14), dp(14));
-        card.setBackground(rounded(Color.argb(225, 30, 31, 36),
-                CARD_BORDER, 20));
+        card.setBackground(rounded(
+                selected ? Color.argb(240, 38, 40, 48)
+                        : Color.argb(225, 30, 31, 36),
+                selected ? ACCENT : CARD_BORDER, 28));
+        card.setElevation(selected ? dp(10) : dp(3));
+        card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
+        card.setContentDescription(entry.label + ", " + entry.count
+                + (entry.count == 1 ? " jogo" : " jogos"));
 
-        TextView icon = text(entry.shortLabel, 26, Color.WHITE, true);
+        TextView icon = text(entry.shortLabel, selected ? 34 : 28,
+                Color.WHITE, true);
         icon.setGravity(Gravity.CENTER);
-        icon.setBackground(rounded(entry.color, 0, 16));
-        int widthDp = getResources().getConfiguration().screenWidthDp;
-        int cols = folderColumns();
-        int colDp = widthDp > 0 ? (widthDp - 24 - (cols - 1) * 12) / cols
-                : 160;
-        int iconH = Math.max(dp(84), Math.min(dp(150),
-                dp(Math.round(colDp * 0.62f))));
+        icon.setBackground(rounded(entry.color, 0, 22));
         card.addView(icon, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, iconH));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                selected ? dp(128) : dp(108)));
 
-        TextView name = text(entry.label, 15, TEXT, true);
+        TextView name = text(entry.label, selected ? 17 : 15, TEXT, true);
+        name.setGravity(Gravity.CENTER);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(0, dp(10), 0, 0);
+        name.setPadding(0, dp(12), 0, 0);
         card.addView(name);
         TextView count = text(entry.count
-                + (entry.count == 1 ? " jogo" : " jogos"), 12, MUTED, false);
+                + (entry.count == 1 ? " jogo" : " jogos"), 13, MUTED,
+                false);
+        count.setGravity(Gravity.CENTER);
         card.addView(count);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                width, height);
+        lp.setMargins(dp(8), 0, dp(8), 0);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        card.setLayoutParams(lp);
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                selectedFolderKey = entry.key;
+                filter = entry.key;
+                openFolder = FILTER_FAV.equals(entry.key)
+                        || FILTER_RECENT.equals(entry.key)
+                        ? null : entry.key;
+                refreshHubGrid();
+                hubGrid.setSelection(0);
+            }
+        });
+        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                if (has && !entry.key.equals(selectedFolderKey)) {
+                    selectedFolderKey = entry.key;
+                    refreshHubGrid();
+                }
+            }
+        });
         return card;
     }
 
@@ -2175,34 +2290,36 @@ public class MainActivity extends Activity {
             }
         }
 
+        if (hubFoldersButton != null) {
+            hubFoldersButton.setText(isFolderRoot()
+                    ? "\u25a6 Todos os jogos"
+                    : "\u25a6 Pastas de consoles");
+        }
         if (isFolderRoot()) {
             final List<FolderEntry> folders = folderEntries();
-            hubGrid.setNumColumns(folderColumns());
-            hubGrid.setPadding(dp(12), dp(12), dp(12), dp(76));
-            hubGrid.setAdapter(new BaseAdapter() {
-                @Override public int getCount() { return folders.size(); }
-                @Override public Object getItem(int i) { return folders.get(i); }
-                @Override public long getItemId(int i) { return i; }
-                @Override
-                public View getView(int i, View convert, ViewGroup parent) {
-                    return folderCard(folders.get(i));
+            hubGrid.setVisibility(View.GONE);
+            if (hubFolderTitle != null) {
+                hubFolderTitle.setVisibility(View.VISIBLE);
+            }
+            if (hubFolderScroll != null) {
+                hubFolderScroll.setVisibility(View.VISIBLE);
+            }
+            if (hubFolderRow != null) {
+                hubFolderRow.removeAllViews();
+                String selected = selectedFolderKey;
+                boolean found = false;
+                for (FolderEntry entry : folders) {
+                    if (entry.key.equals(selected)) found = true;
                 }
-            });
-            hubGrid.setOnItemClickListener(
-                    new AdapterView.OnItemClickListener() {
-                @Override
-                public void onItemClick(AdapterView<?> parent, View view,
-                        int pos, long id) {
-                    FolderEntry entry = folders.get(pos);
-                    filter = entry.key;
-                    openFolder = FILTER_FAV.equals(entry.key)
-                            || FILTER_RECENT.equals(entry.key)
-                            ? null : entry.key;
-                    refreshHubGrid();
-                    hubGrid.setSelection(0);
+                if (!found && !folders.isEmpty()) {
+                    selected = folders.get(0).key;
+                    selectedFolderKey = selected;
                 }
-            });
-            hubGrid.setOnItemLongClickListener(null);
+                for (FolderEntry entry : folders) {
+                    hubFolderRow.addView(folderCard(entry,
+                            entry.key.equals(selected)));
+                }
+            }
             if (folders.isEmpty()) {
                 hubEmpty.setVisibility(View.VISIBLE);
                 hubEmpty.setText("Sua biblioteca está vazia.\n\n"
@@ -2212,6 +2329,13 @@ public class MainActivity extends Activity {
                 hubEmpty.setVisibility(View.GONE);
             }
             return;
+        }
+        hubGrid.setVisibility(View.VISIBLE);
+        if (hubFolderTitle != null) {
+            hubFolderTitle.setVisibility(View.GONE);
+        }
+        if (hubFolderScroll != null) {
+            hubFolderScroll.setVisibility(View.GONE);
         }
 
         hubColumns = computeColumns();

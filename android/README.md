@@ -268,3 +268,26 @@ Recents when they exist. Tapping a folder shows only that console's
 games with a small "‹ Pastas" chip to go back; Back also returns to
 the folders. Search still searches everything, and turning the
 option off restores the Mark 32 grid exactly.
+
+
+## Mark 34 — console folder menu, visible by default
+
+Mark 33 hid console folders behind a Settings toggle that defaulted
+to off, so the menu never appeared. Mark 34 fixes discoverability:
+the first time it opens, console folders are on and the home screen
+is the folder menu itself — a horizontal row of large rounded cards
+per console, name and game count on each, the selected card bigger
+with a highlighted border, sideways scrolling, portrait and
+landscape, touch and controller focus. Tapping a console shows only
+its games; Back returns to the folder menu.
+
+An always-visible **"▦ Pastas de consoles"** (Console folders)
+button sits on the main screen: from the grid it opens the folder
+menu, and on the folder menu it reads **"▦ Todos os jogos"** (All
+games) and returns to the single grid. Settings →
+"Separar por console (pastas)" still toggles the feature, and once
+you turn it off it stays off — the one-time Mark 34 intro does not
+re-enable it. Search, favorites, recents, Dreamcast multi-part
+grouping, near-instant emulator entry, automatic return, the
+GameHub loading screen and the restricted-settings warning are
+unchanged.
