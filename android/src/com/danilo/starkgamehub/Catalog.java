@@ -7,28 +7,31 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * M.A.R.K universal system/emulator catalog (v16).
+ * Catálogo universal de sistemas/emuladores do M.A.R.K (v16).
  *
- * A new system = one entry here, with no code scattered across the app:
- * name, extensions (unique and shared), folder names that identify the
- * system, known emulators (package + launch mode), RetroArch core and
- * Libretro cover folder.
+ * Sistema novo = uma entrada aqui, sem espalhar código pelo app:
+ * nome, extensões (únicas e compartilhadas), nomes de pasta que
+ * identificam o sistema, emuladores conhecidos (pacote + modo de
+ * abertura), core do RetroArch e pasta de capas do Libretro.
  *
- * Launch modes (same values used in MainActivity):
- *  view      ACTION_VIEW with the file URI
- *  bootPath  ACTION_MAIN + bootPath extra (AetherSX2/NetherSX2)
- *  gamePath  ACTION_VIEW + GamePath extra (Azahar/Citra)
- *  ppsspp    ACTION_VIEW + PPSSPP Args
- *  explus    ACTION_VIEW + Uri extra (EX Plus Alpha / .emu family)
- *  dolphin   ACTION_MAIN + AutoStartFile extra (Dolphin)
- *  retroarch RetroActivityFuture + ROM/LIBRETRO extras
- *  vita3k    Emulator activity + AppStartParameters {"-r", titleId}
- *  switch    ACTION_VIEW with the URI (Yuzu/Eden lineage)
- *  open      just open the app
+ * Modos de abertura (mesmos valores usados no MainActivity):
+ *  view      ACTION_VIEW com o URI do arquivo
+ *  bootPath  ACTION_MAIN + extra bootPath (AetherSX2/NetherSX2)
+ *  gamePath  ACTION_VIEW + extra GamePath (Azahar/Citra)
+ *  ppsspp    ACTION_VIEW + Args do PPSSPP
+ *  explus    ACTION_VIEW + extra Uri (família EX Plus Alpha / .emu)
+ *  dolphin   ACTION_MAIN + extra AutoStartFile (Dolphin)
+ *  retroarch RetroActivityFuture + extras ROM/LIBRETRO
+ *  vita3k    activity Emulator + AppStartParameters {"-r", titleId}
+ *  switch    ACTION_VIEW com o URI (linhagem Yuzu/Eden)
+ *  open      só abrir o app
+ *  retrogb   GBA Emulator: Retro Gameboy: VIEW + automação que
+ *            toca no jogo já importado na biblioteca dele (Mark 27;
+ *            o VIEW sozinho só caía na tela inicial dele)
  *
- * M.A.R.K does not provide ROMs, BIOS, keys or sources: it only
- * organizes and opens the files the user already has, in the emulators
- * they installed.
+ * O M.A.R.K não fornece ROMs, BIOS, chaves nem fontes: só organiza e
+ * abre os arquivos que o usuário já tem, nos emuladores que ele
+ * instalou.
  */
 class Catalog {
 
@@ -42,10 +45,13 @@ class Catalog {
     static final String MODE_VITA3K = "vita3k";
     static final String MODE_SWITCH = "switch";
     static final String MODE_OPEN = "open";
+    static final String MODE_RETRO_GAMEBOY = "retrogb";
+    static final String PKG_RETRO_GAMEBOY =
+            "gba.game.emulator.metaverse";
 
-    /** System not yet identified (ambiguous extension, no clue). */
+    /** Sistema ainda não identificado (extensão ambígua sem pista). */
     static final String SYS_UNKNOWN = "JOGO";
-    /** PS3 folder: not a playable system on the phone, explanation only. */
+    /** Pasta de PS3: não é sistema jogável no celular, só explicação. */
     static final String SYS_PS3 = "PS3";
 
     static final String[] RETROARCH_PKGS = {
@@ -53,12 +59,12 @@ class Catalog {
     static final String[] RETROARCH_LABELS = {
             "RetroArch", "RetroArch 64", "RetroArch 32"};
 
-    /** A known emulator for a system. */
+    /** Um emulador conhecido de um sistema. */
     static class EmuDef {
         final String pkg;
         final String label;
         final String mode;
-        final int priority; // lower = preferred in automatic mode
+        final int priority; // menor = preferido no automático
         final String[] activities;
 
         EmuDef(String pkg, String label, String mode, int priority,
@@ -71,7 +77,7 @@ class Catalog {
         }
     }
 
-    /** Recognizing an unknown emulator by name/package. */
+    /** Reconhecimento de emulador desconhecido pelo nome/pacote. */
     static class Heuristic {
         final String keyword;
         final String mode;
@@ -84,18 +90,18 @@ class Catalog {
         }
     }
 
-    /** A catalog system. */
+    /** Um sistema do catálogo. */
     static class SysDef {
-        final String id;          // stored on the item (e.g. "PSP", "MD")
-        final String display;     // short name (badge/filter)
-        final String full;        // full name (menus)
-        final String thumbFolder; // folder in Libretro thumbnails
-        final String retroCore;   // core file, or null if there is no
-                                  // reliable Android core
-        final String installHint; // what to install if nothing is found
-        final String[] uniqueExts;   // extensions only this system has
-        final String[] folderAliases; // identifying folder names
-        final EmuDef[] emulators;     // its own, in preference order
+        final String id;          // guardado no item (ex.: "PSP", "MD")
+        final String display;     // nome curto (selo/filtro)
+        final String full;        // nome completo (menus)
+        final String thumbFolder; // pasta no Libretro thumbnails
+        final String retroCore;   // arquivo do core, ou null se não há
+                                  // core de Android confiável
+        final String installHint; // o que instalar se nada for achado
+        final String[] uniqueExts;   // extensão que só é deste sistema
+        final String[] folderAliases; // nomes de pasta identificadores
+        final EmuDef[] emulators;     // próprios, em ordem de preferência
         final Heuristic[] heuristics;
 
         SysDef(String id, String display, String full, String thumbFolder,
@@ -130,7 +136,7 @@ class Catalog {
 
     private static List<SysDef> cache = null;
 
-    /** All systems, in menu/filter display order. */
+    /** Todos os sistemas, na ordem de exibição dos menus/filtros. */
     static List<SysDef> all() {
         if (cache != null) return cache;
         List<SysDef> list = new ArrayList<SysDef>();
@@ -152,12 +158,12 @@ class Catalog {
                         new Heuristic("ppsspp", MODE_PPSSPP, ACT_PPSSPP),
                 }));
 
-        // PS Vita: Vita3K launches an installed game by title ID
-        // (AppStartParameters {"-r", "PCSE00546"}), the way frontends
-        // do with a .psvita file (text holding the title ID).
-        // .vpk/.pkg are install packages: they join the grid, but only
-        // launch directly when a title ID can be found; otherwise
-        // M.A.R.K opens Vita3K and says to install it there first.
+        // PS Vita: o Vita3K abre jogo já instalado pelo title ID
+        // (AppStartParameters {"-r", "PCSE00546"}), como os frontends
+        // fazem com o arquivo .psvita (texto com o title ID dentro).
+        // .vpk/.pkg são pacotes de instalação: entram na grade, mas só
+        // abrem direto se der para achar o title ID; senão o M.A.R.K
+        // abre o Vita3K e avisa para instalar lá dentro primeiro.
         list.add(new SysDef("VITA", "PS Vita", "PS Vita (PlayStation Vita)",
                 "Sony - PlayStation Vita", null,
                 "Instale o Vita3K (jogo de Vita precisa estar instalado "
@@ -179,9 +185,9 @@ class Catalog {
                                 "com.sbro.emucorev.core.vita.Emulator"),
                 }));
 
-        // PS2: RetroArch's LRPS2 core is x86_64 and does not exist for
-        // Android/ARM, so there is no RetroArch fallback here — only a
-        // dedicated emulator, without promising what does not run.
+        // PS2: o core LRPS2 do RetroArch é x86_64 e não existe para
+        // Android/ARM, então não há fallback RetroArch aqui — só
+        // emulador próprio, sem prometer o que não roda.
         list.add(new SysDef("PS2", "PS2", "PS2 (PlayStation 2)",
                 "Sony - PlayStation 2", null,
                 "Instale o ARMSX2 ou o NetherSX2 (o RetroArch não tem "
@@ -300,17 +306,17 @@ class Catalog {
                                 MODE_VIEW, 13),
                         new EmuDef("com.explusalpha.GbaEmu", "GBA.emu",
                                 MODE_EXPLUS, 14, ACT_EXPLUS),
-                        new EmuDef("gba.game.emulator.metaverse",
+                        new EmuDef(PKG_RETRO_GAMEBOY,
                                 "GBA Emulator: Retro Gameboy (gratuito)",
-                                MODE_VIEW, 15),
+                                MODE_RETRO_GAMEBOY, 15),
                 },
                 new Heuristic[]{
                         new Heuristic("pizzaboygba", MODE_VIEW),
                         new Heuristic("gba.emu", MODE_EXPLUS, ACT_EXPLUS),
                         new Heuristic("myboy", MODE_VIEW),
                         new Heuristic("my boy", MODE_VIEW),
-                        new Heuristic("retro gameboy", MODE_VIEW),
-                        new Heuristic("gba.game.emulator", MODE_VIEW),
+                        new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
+                        new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));
 
         list.add(new SysDef("GBC", "GBC", "Game Boy Color",
@@ -327,16 +333,16 @@ class Catalog {
                                 MODE_VIEW, 12),
                         new EmuDef("com.explusalpha.GbcEmu", "GBC.emu",
                                 MODE_EXPLUS, 13, ACT_EXPLUS),
-                        new EmuDef("gba.game.emulator.metaverse",
+                        new EmuDef(PKG_RETRO_GAMEBOY,
                                 "GBA Emulator: Retro Gameboy (gratuito)",
-                                MODE_VIEW, 14),
+                                MODE_RETRO_GAMEBOY, 14),
                 },
                 new Heuristic[]{
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
-                        new Heuristic("retro gameboy", MODE_VIEW),
-                        new Heuristic("gba.game.emulator", MODE_VIEW),
+                        new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
+                        new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));
 
         list.add(new SysDef("GB", "GB", "Game Boy",
@@ -353,16 +359,16 @@ class Catalog {
                                 MODE_VIEW, 12),
                         new EmuDef("com.explusalpha.GbcEmu", "GBC.emu",
                                 MODE_EXPLUS, 13, ACT_EXPLUS),
-                        new EmuDef("gba.game.emulator.metaverse",
+                        new EmuDef(PKG_RETRO_GAMEBOY,
                                 "GBA Emulator: Retro Gameboy (gratuito)",
-                                MODE_VIEW, 14),
+                                MODE_RETRO_GAMEBOY, 14),
                 },
                 new Heuristic[]{
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
-                        new Heuristic("retro gameboy", MODE_VIEW),
-                        new Heuristic("gba.game.emulator", MODE_VIEW),
+                        new Heuristic("retro gameboy", MODE_RETRO_GAMEBOY),
+                        new Heuristic("gba.game.emulator", MODE_RETRO_GAMEBOY),
                 }));
 
         list.add(new SysDef("SNES", "SNES", "Super Nintendo (SNES)",
@@ -446,11 +452,11 @@ class Catalog {
                         new Heuristic("dolphin", MODE_DOLPHIN, ACT_DOLPHIN),
                 }));
 
-        // Nintendo Switch: Yuzu lineage (Eden and forks). No RetroArch
-        // core; launches by ACTION_VIEW on the file, the way frontends
-        // call it. Switch is heavy: light games only on an S20 FE, and
-        // keys/firmware are the user's own files — M.A.R.K never
-        // provides or downloads them.
+        // Nintendo Switch: linhagem Yuzu (Eden e forks). Sem core de
+        // RetroArch; abertura por ACTION_VIEW no arquivo, como os
+        // frontends chamam. Switch é pesado: no S20 FE só jogo leve,
+        // e chaves/firmware são arquivos do próprio usuário — o
+        // M.A.R.K nunca fornece nem baixa isso.
         list.add(new SysDef("SWITCH", "Switch", "Nintendo Switch",
                 "Nintendo - Nintendo Switch", null,
                 "Instale o Eden (Switch é pesado no celular e precisa "
@@ -511,8 +517,8 @@ class Catalog {
                         new Heuristic("mdemu", MODE_EXPLUS, ACT_EXPLUS),
                 }));
 
-        // 32X: no reliable dedicated emulator confirmed; the route is
-        // RetroArch with the PicoDrive core (MD.emu does not run 32X).
+        // 32X: nenhum emulador próprio confiável confirmado; a rota é
+        // o RetroArch com o core PicoDrive (o MD.emu não roda 32X).
         list.add(new SysDef("32X", "32X", "Sega 32X",
                 "Sega - 32X", "picodrive_libretro_android.so",
                 "Instale o RetroArch e baixe o core PicoDrive nele",
@@ -581,7 +587,7 @@ class Catalog {
         return null;
     }
 
-    /** Short name for badge/filter; systems outside the catalog go raw. */
+    /** Nome curto para selo/filtro; sistemas fora do catálogo vão crus. */
     static String displayName(String id) {
         SysDef def = byId(id);
         if (def != null) return def.display;
@@ -594,15 +600,15 @@ class Catalog {
         return def != null ? def.full : displayName(id);
     }
 
-    // ------------------------------------------------------------ detection
+    // ------------------------------------------------------------ detecção
 
     /**
-     * Extensions shared by several systems: on their own they decide
-     * nothing — the folder name counts, the user's choice when
-     * scanning, or asking once per folder.
+     * Extensões compartilhadas por vários sistemas: sozinhas não
+     * decidem nada — vale o nome da pasta, a escolha do usuário na
+     * hora de escanear, ou perguntar uma vez por pasta.
      */
     private static final Set<String> AMBIGUOUS = new HashSet<String>();
-    /** Disc extensions: only make sense on a disc system. */
+    /** Extensões de disco: só fazem sentido em sistema de disco. */
     private static final Set<String> DISC_EXTS = new HashSet<String>();
     private static final Set<String> DISC_SYSTEMS = new HashSet<String>();
     static {
@@ -622,7 +628,7 @@ class Catalog {
         return AMBIGUOUS.contains(ext);
     }
 
-    /** All extensions that can be a game (to clean up the name). */
+    /** Todas as extensões que podem ser jogo (para limpar o nome). */
     static boolean isGameExt(String ext) {
         if (AMBIGUOUS.contains(ext)) return true;
         for (SysDef def : all()) {
@@ -633,7 +639,7 @@ class Catalog {
         return false;
     }
 
-    /** System owning a unique extension, or null. */
+    /** Sistema dono de uma extensão única, ou null. */
     static String uniqueSystemForExt(String ext) {
         for (SysDef def : all()) {
             for (String unique : def.uniqueExts) {
@@ -648,7 +654,7 @@ class Catalog {
                 .replaceAll("[^a-z0-9]", "");
     }
 
-    /** PS3 folder at some level of the path? */
+    /** Pasta de PS3 em algum nível do caminho? */
     static boolean isPs3Path(String path) {
         if (path == null) return false;
         for (String segment : path.split("/")) {
@@ -662,11 +668,11 @@ class Catalog {
     }
 
     /**
-     * System indicated by the path's folder names (deepest to
-     * shallowest; the longest alias wins, so "snes" beats "nes" and
-     * "gameboycolor" beats "gameboy"). A short alias (gb, ds, gc, dc,
-     * md, sms) only matches the whole segment, so it does not catch
-     * just any word.
+     * Sistema indicado pelo nome das pastas do caminho (da mais
+     * profunda para a mais rasa; alias mais longo vence, para
+     * "snes" ganhar de "nes" e "gameboycolor" de "gameboy").
+     * Alias curto (gb, ds, gc, dc, md, sms) só casa com o segmento
+     * inteiro, para não pegar palavra qualquer.
      */
     static String folderSystem(String path) {
         if (path == null) return null;
@@ -674,7 +680,7 @@ class Catalog {
         for (int i = segments.length - 1; i >= 0; i--) {
             String segment = normalizeSegment(segments[i]);
             if (segment.isEmpty()) continue;
-            if (segment.startsWith("wiiu")) continue; // Wii U is not Wii
+            if (segment.startsWith("wiiu")) continue; // Wii U não é Wii
             String best = null;
             int bestLen = 0;
             for (SysDef def : all()) {
@@ -693,7 +699,7 @@ class Catalog {
         return null;
     }
 
-    /** Does the shared extension fit this system? */
+    /** A extensão compartilhada combina com este sistema? */
     private static boolean ambiguousFits(String ext, String system) {
         if ("zip".equals(ext) || "7z".equals(ext)) return true;
         if (DISC_EXTS.contains(ext)) return DISC_SYSTEMS.contains(system);
@@ -717,21 +723,21 @@ class Catalog {
             return "GC".equals(system) || "WII".equals(system);
         }
         if ("pkg".equals(ext)) {
-            // A .pkg outside a PS3 folder is a Vita package (install in Vita3K).
+            // .pkg fora de pasta PS3 é pacote de Vita (instalar no Vita3K).
             return "VITA".equals(system);
         }
         return true;
     }
 
     /**
-     * Decides a file's system when scanning.
-     * Returns: the system id, SYS_UNKNOWN (ambiguous with no clue — it
-     * enters the library and the user confirms once per folder, or
-     * fixes it in the game menu), SYS_PS3 (PS3 folder: does not enter,
-     * explanation only) or null (not a known game).
+     * Decide o sistema de um arquivo ao escanear.
+     * Retorna: id do sistema, SYS_UNKNOWN (ambíguo sem pista — entra
+     * na biblioteca e o usuário confirma uma vez por pasta, ou corrige
+     * no menu do jogo), SYS_PS3 (pasta de PS3: não entra, só explica)
+     * ou null (não é jogo conhecido).
      *
-     * chosenSystem is the user's explicit choice for the folder
-     * ("AUTO" = automatic).
+     * chosenSystem é a escolha explícita do usuário para a pasta
+     * ("AUTO" = automático).
      */
     static String detect(String ext, String path, String chosenSystem) {
         if (ext == null || ext.isEmpty()) return null;
@@ -744,7 +750,7 @@ class Catalog {
             for (String unique : def.uniqueExts) {
                 if (unique.equals(ext)) return def.id;
             }
-            // Explicit choice: a shared extension counts for it.
+            // Escolha explícita: extensão compartilhada vale para ela.
             if (AMBIGUOUS.contains(ext)) return def.id;
             return null;
         }
@@ -758,7 +764,7 @@ class Catalog {
         return SYS_UNKNOWN;
     }
 
-    /** Default mode when opening with a manually chosen app. */
+    /** Modo padrão ao abrir com um app escolhido manualmente. */
     static String defaultModeForSystem(String system) {
         SysDef def = byId(system);
         if (def != null && def.emulators.length > 0) {

@@ -83,32 +83,31 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * M.A.R.K v17 — personal game library, portrait and landscape.
- * Only the games on screen and a small menu ball in the corner. Installed
- * apps, shortcuts, emulator games (universal catalog in Catalog.java:
+ * M.A.R.K v17 — biblioteca pessoal de jogos, retrato e horizontal.
+ * Só os jogos na tela e uma bolinha de menu no canto. Apps instalados,
+ * atalhos, jogos de emulador (catálogo universal em Catalog.java:
  * PSP/PS2/PS1/3DS/NDS/GBA/GBC/GB/SNES/NES/N64/GameCube/Wii/Mega
- * Drive/32X/Master System/Saturn/Dreamcast) and GameHub PC games
- * (official/Lite/GameNative). A GameHub game is added by name only and
- * really opens: in the official app, the automatic opening (M.A.R.K's own
- * accessibility service) goes to the home screen and taps the shortcut
- * GameHub created for the game; opening inside GameHub is only the
- * fallback. v17: optional "Modo console (tela inicial)" (Console mode
- * (home screen)) in the ball — M.A.R.K can become the home screen (the
- * Home button opens the grid) and the same option turns it off, opening
- * the system screen to pick another app; in that mode a GameHub game
- * opens from inside GameHub (its shortcut is not on M.A.R.K's grid),
- * with an on-screen notice. Covers downloaded from the internet
- * (Libretro/Steam), with a folder cover only as a fallback. No ads;
- * internet only when downloading covers or searching Steam for a game.
+ * Drive/32X/Master System/Saturn/Dreamcast) e jogos PC do GameHub
+ * (oficial/Lite/GameNative). Jogo do GameHub entra só pelo nome e abre
+ * de verdade: no oficial, a abertura automática (acessibilidade do
+ * próprio M.A.R.K) vai à tela inicial e toca no atalho que o GameHub
+ * criou para o jogo; dentro do GameHub é só a reserva. v17: "Modo
+ * console (tela inicial)" opcional na bolinha — o M.A.R.K pode virar
+ * a tela inicial (botão Início abre a grade) e a mesma opção desliga,
+ * abrindo a tela do sistema para escolher outro app; nesse modo o
+ * jogo do GameHub abre por dentro do GameHub (o atalho dele não fica
+ * na grade do M.A.R.K), com aviso na tela. Capas baixadas da internet
+ * (Libretro/Steam), com capa da pasta só como reserva. Sem anúncios;
+ * internet só ao baixar capas ou buscar jogo na Steam.
  */
 public class MainActivity extends Activity {
 
-    // Palette: darks and grays, professional and simple.
+    // Paleta: escuros e cinzas, profissional e simples.
     private static final int BG = Color.parseColor("#101114");
     private static final int SURFACE = Color.parseColor("#1B1C20");
     private static final int CARD = Color.parseColor("#1E1F24");
     private static final int CARD_BORDER = Color.parseColor("#33353D");
-    private static final int ACCENT = Color.parseColor("#C7CCD6"); // silver
+    private static final int ACCENT = Color.parseColor("#C7CCD6"); // prata
     private static final int ACCENT_DARK = Color.parseColor("#111318");
     private static final int TEXT = Color.parseColor("#F3F4F6");
     private static final int MUTED = Color.parseColor("#9CA3AF");
@@ -126,28 +125,30 @@ public class MainActivity extends Activity {
     private static final String FILTER_FAV = "Favoritos";
     private static final String FILTER_RECENT = "Recentes";
 
-    // Ways to launch a game in an emulator.
-    private static final String MODE_VIEW = "view";         // VIEW with data=URI
-    private static final String MODE_BOOTPATH = "bootPath"; // MAIN + bootPath extra
-    private static final String MODE_GAMEPATH = "gamePath"; // VIEW + GamePath extra
-    private static final String MODE_PPSSPP = "ppsspp";     // VIEW + PPSSPP Args
-    private static final String MODE_OPEN = "open";         // just open the app
+    // Modos de lançamento de um jogo num emulador.
+    private static final String MODE_VIEW = "view";         // VIEW com data=URI
+    private static final String MODE_BOOTPATH = "bootPath"; // MAIN + extra bootPath
+    private static final String MODE_GAMEPATH = "gamePath"; // VIEW + extra GamePath
+    private static final String MODE_PPSSPP = "ppsspp";     // VIEW + Args do PPSSPP
+    private static final String MODE_OPEN = "open";         // só abrir o app
     private static final String MODE_EXPLUS = Catalog.MODE_EXPLUS;
     private static final String MODE_DOLPHIN = Catalog.MODE_DOLPHIN;
     private static final String MODE_RETROARCH = Catalog.MODE_RETROARCH;
     private static final String MODE_VITA3K = Catalog.MODE_VITA3K;
     private static final String MODE_SWITCH = Catalog.MODE_SWITCH;
+    private static final String MODE_RETRO_GAMEBOY =
+            Catalog.MODE_RETRO_GAMEBOY;
 
-    /** A recognized emulator (known, heuristic or manual). */
+    /** Um emulador reconhecido (conhecido, heurístico ou manual). */
     private static class Emu {
         String pkg;
         String label;
         String system;
         String mode;
         String[] activities = new String[0];
-        String core = ""; // RetroArch core (retroarch mode)
+        String core = ""; // core do RetroArch (modo retroarch)
         boolean manual = false;
-        int priority = 100; // lower = preferred in automatic mode
+        int priority = 100; // menor = preferido no automático
 
         Emu(String pkg, String label, String system, String mode, int priority,
             String... activities) {
@@ -160,7 +161,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Known emulators, in automatic-mode preference order. */
+    /**
+     * Emuladores conhecidos, vindos do catálogo (Catalog.java): os
+     * próprios de cada sistema primeiro; depois o RetroArch com o
+     * core certo, nos sistemas que têm core de Android confiável.
+     */
     private static List<Emu> knownEmulators() {
         List<Emu> list = new ArrayList<Emu>();
         for (Catalog.SysDef def : Catalog.all()) {
@@ -201,12 +206,12 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     /**
-     * Stark Hub opening (v15): runs on every app opening — cold start
-     * and reopening from the icon after closing/exiting. It does not run
-     * when returning from an external flow M.A.R.K itself opened (game,
-     * emulator, cover/folder picker, settings): those flows set
-     * expectExternalReturn, consumed on return. A tap fades the
-     * animation out gradually; a second tap finishes it.
+     * Abertura Stark Hub (v15): roda em toda abertura do app — abertura
+     * fria e reabertura pelo ícone depois de fechar/sair. Não roda ao
+     * voltar de um fluxo externo que o próprio M.A.R.K abriu (jogo,
+     * emulador, seletor de capa/pasta, configurações): esses fluxos
+     * ligam expectExternalReturn, consumido no retorno. Toque faz a
+     * animação sumir gradualmente (fade); segundo toque conclui.
      */
     private View splashView;
     private Runnable splashDismiss;
@@ -214,8 +219,8 @@ public class MainActivity extends Activity {
     private boolean splashPendingOnResume = false;
     private boolean expectExternalReturn = false;
     private boolean activityResumed = false;
-    // Console mode: 0 none, 1 turning on, 2 turning off (to report the
-    // result when coming back from the system screen).
+    // Modo console: 0 nada, 1 ligando, 2 desligando (para avisar o
+    // resultado ao voltar da tela do sistema).
     private int pendingConsoleAction = 0;
 
     private final List<Item> items = new ArrayList<Item>();
@@ -240,7 +245,7 @@ public class MainActivity extends Activity {
     private ListView pickerList;
     private TextView pickerCount;
 
-    // Pending flows (results from system pickers)
+    // Fluxos pendentes (resultado de seletores do sistema)
     private String pendingCoverItemId = null;
     private String pendingFolderSystem = "AUTO";
     private String pendingManualName = null;
@@ -258,7 +263,7 @@ public class MainActivity extends Activity {
         void onChosen(AppInfo app);
     }
 
-    // ------------------------------------------------------------ life cycle
+    // ------------------------------------------------------------ ciclo de vida
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -267,20 +272,20 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("hub", MODE_PRIVATE);
         loadItems();
         showHub();
-        // Cold start from the icon (first time, after closing from
-        // recents or exiting with Back): animation always.
-        // Cold start from the Home button (console mode, dead process
-        // coming back from a game): no animation, straight to the grid.
+        // Abertura fria pelo ícone (primeira vez, depois de fechar
+        // pelos recentes ou de sair pelo voltar): animação sempre.
+        // Abertura fria pelo botão Início (modo console, processo
+        // morto voltando de um jogo): sem animação, direto na grade.
         if (!isHomeIntent(getIntent())) {
             showSplash();
         }
     }
 
     /**
-     * Reopening from the launcher icon with the task still alive
-     * (singleTask): that is "close and open again", so the animation
-     * returns — unless we are coming back from a game/external flow
-     * that M.A.R.K itself opened, in which case it does not appear.
+     * Reabertura pelo ícone do launcher com a tarefa ainda viva
+     * (singleTask): é "fechar e abrir de novo", então a animação volta
+     * — a menos que estejamos voltando de um jogo/fluxo externo que o
+     * próprio M.A.R.K abriu, caso em que ela não aparece.
      */
     @Override
     protected void onNewIntent(Intent intent) {
@@ -290,9 +295,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            // Home button (console mode), coming back from a game/emulator or
-            // already on the grid: returns to the grid root, WITHOUT the
-            // opening animation. The ball stays in the corner.
+            // Botão Início (modo console), voltando de jogo/emulador ou
+            // já estando na grade: volta para a raiz da grade, SEM a
+            // animação de abertura. A bolinha continua no canto.
             splashPendingOnResume = false;
             expectExternalReturn = false;
             removeSplashNow();
@@ -300,8 +305,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (intent.getBooleanExtra("return_from_game", false)) {
-            // Automatic return (Mark 25): land straight on the
-            // grid, no splash and no recents screen.
+            // Retorno automático (Mark 25): cair direto na grade, sem
+            // animação e sem passar pelos recentes.
             splashPendingOnResume = false;
             expectExternalReturn = false;
             removeSplashNow();
@@ -315,20 +320,20 @@ public class MainActivity extends Activity {
         if (activityResumed) {
             showSplash();
         } else {
-            // onNewIntent arrives before onResume: show it when coming back
-            // to the foreground, so the animation does not run hidden.
+            // onNewIntent chega antes do onResume: mostrar ao voltar
+            // para a frente, para a animação não rodar escondida.
             splashPendingOnResume = true;
         }
     }
 
-    /** Home-button intent (home screen), not the app icon. */
+    /** Intent do botão Início (tela inicial), não do ícone do app. */
     private static boolean isHomeIntent(Intent intent) {
         return intent != null
                 && Intent.ACTION_MAIN.equals(intent.getAction())
                 && intent.hasCategory(Intent.CATEGORY_HOME);
     }
 
-    /** Grid root: closes search/filter/internal screens and goes to the top. */
+    /** Raiz da grade: fecha busca/filtro/telas internas e volta ao topo. */
     private void goToGridRoot() {
         boolean wasPicker = onPickerScreen;
         hubQuery = "";
@@ -345,9 +350,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Every startActivity from here leaves M.A.R.K (game, emulator,
-     * settings): mark that the next return is from an external flow,
-     * with no opening animation.
+     * Todo startActivity daqui sai do M.A.R.K (jogo, emulador,
+     * configurações): marca que o próximo retorno é volta de fluxo
+     * externo, sem animação de abertura.
      */
     @Override
     public void startActivity(Intent intent) {
@@ -371,7 +376,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** System pickers (cover, folder, background, shortcut): same. */
+    /** Seletores do sistema (capa, pasta, fundo, atalho): idem. */
     @Override
     public void startActivityForResult(Intent intent, int requestCode) {
         expectExternalReturn = true;
@@ -396,11 +401,11 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * M.A.R.K opening: two diagonal panels open like a door and reveal
-     * the Superior Iron Man in black and white with "STARK HUB" at the
-     * top. ~3s choreography over the already-built grid (does not delay
-     * the library or automation). A tap fades it out gradually; a
-     * second tap finishes it at once.
+     * Abertura do M.A.R.K: dois painéis diagonais se abrem como uma
+     * porta e revelam o Homem de Ferro Superior em preto e branco com
+     * "STARK HUB" no topo. Coreografia de ~3s sobre a grade já montada
+     * (não atrasa biblioteca nem automação). Toque faz sumir
+     * gradualmente; segundo toque conclui na hora.
      */
     private void showSplash() {
         ViewGroup content = (ViewGroup) findViewById(android.R.id.content);
@@ -425,13 +430,13 @@ public class MainActivity extends Activity {
 
         splashFading = false;
         splashDismiss = new Runnable() {
-            // No tap: it ends on its own, also fading out gradually.
+            // Sem toque: termina sozinha, também sumindo gradualmente.
             @Override public void run() { fadeSplashOut(600L); }
         };
         mainHandler.postDelayed(splashDismiss, SplashView.TOTAL_MS);
     }
 
-    /** Tap on the opening: fades out gradually; second tap finishes. */
+    /** Toque na abertura: some gradualmente; segundo toque conclui. */
     private void onSplashTapped() {
         if (splashView == null) return;
         if (splashFading) {
@@ -441,7 +446,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Smooth fade of the opening, revealing the grid behind it. */
+    /** Fade suave da abertura, revelando a grade por trás. */
     private void fadeSplashOut(long durationMs) {
         if (splashDismiss != null) {
             mainHandler.removeCallbacks(splashDismiss);
@@ -465,7 +470,7 @@ public class MainActivity extends Activity {
                 }).start();
     }
 
-    /** Removes the opening at once (second tap or new opening). */
+    /** Remove a abertura na hora (segundo toque ou nova abertura). */
     private void removeSplashNow() {
         if (splashDismiss != null) {
             mainHandler.removeCallbacks(splashDismiss);
@@ -485,20 +490,20 @@ public class MainActivity extends Activity {
         super.onResume();
         activityResumed = true;
         if (splashPendingOnResume) {
-            // Reopened from the icon: opening animation again.
+            // Reaberto pelo ícone: animação de abertura de novo.
             splashPendingOnResume = false;
             showSplash();
         } else {
-            // Came back from a game/emulator/picker/settings (or it is the
-            // first display): no animation, and the external return
-            // is consumed — closing and opening from the icon shows
-            // the opening again.
+            // Voltou de jogo/emulador/seletor/configurações (ou é a
+            // primeira exibição): sem animação, e o retorno externo
+            // está consumido — fechar e abrir pelo ícone volta a
+            // mostrar a abertura.
             expectExternalReturn = false;
         }
         if (backgroundView != null) backgroundView.setPaused(false);
         if (!onPickerScreen && pruneUninstalledApps()) refreshHubGrid();
-        // On returning from GameHub: teach result or offer to teach
-        // after an automatic opening that did not work.
+        // Ao voltar do GameHub: resultado do ensinar ou oferta de ensinar
+        // depois de uma abertura automática que não deu certo.
         mainHandler.postDelayed(new Runnable() {
             @Override public void run() { checkGameHubAutoResults(); }
         }, 450L);
@@ -514,7 +519,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (splashView != null) {
-            // Back during the opening only skips the animation.
+            // Voltar durante a abertura só pula a animação.
             onSplashTapped();
             return;
         }
@@ -524,7 +529,7 @@ public class MainActivity extends Activity {
         }
         if (hubSearchBar != null
                 && hubSearchBar.getVisibility() == View.VISIBLE) {
-            // Search open: Back closes the search first.
+            // Busca aberta: Voltar fecha a busca primeiro.
             hubQuery = "";
             if (hubSearchField != null) hubSearchField.setText("");
             hubSearchBar.setVisibility(View.GONE);
@@ -533,20 +538,20 @@ public class MainActivity extends Activity {
             return;
         }
         if (isDefaultHomeApp()) {
-            // Console mode: at the grid root Back does not exit to
-            // anywhere (home-screen behavior). With a filter
-            // active, Back returns to "all games".
+            // Modo console: na raiz da grade o Voltar não sai para
+            // lugar nenhum (comportamento de tela inicial). Com filtro
+            // ativo, Voltar volta para "todos os jogos".
             if (!FILTER_ALL.equals(filter)) {
                 filter = FILTER_ALL;
                 refreshHubGrid();
             }
             return;
         }
-        // Normal app: back exits the Hub like any other app.
+        // App normal: voltar sai do Hub como qualquer aplicativo.
         super.onBackPressed();
     }
 
-    /** Rotating the phone does not recreate the screen: it only adjusts columns and keeps the place. */
+    /** Girar o celular não recria a tela: só ajusta colunas e mantém o lugar. */
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
@@ -559,7 +564,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Columns by width: 3 in portrait, 5–6 in landscape. */
+    /** Colunas conforme a largura: 3 no retrato, 5–6 na horizontal. */
     private int computeColumns() {
         int widthDp = getResources().getConfiguration().screenWidthDp;
         if (widthDp <= 0) {
@@ -572,7 +577,7 @@ public class MainActivity extends Activity {
         return cols;
     }
 
-    // ------------------------------------------------------------ state / migration
+    // ------------------------------------------------------------ estado / migração
 
     private void loadItems() {
         items.clear();
@@ -589,7 +594,7 @@ public class MainActivity extends Activity {
                 items.clear();
             }
         }
-        // v1 migration: selected/favorites/recents become app items.
+        // Migração da v1: selecionados/favoritos/recentes viram itens de app.
         Set<String> selected = prefs.getStringSet("selected", new HashSet<String>());
         Set<String> favorites = prefs.getStringSet("favorites", new HashSet<String>());
         Map<String, ?> all = prefs.getAll();
@@ -613,7 +618,11 @@ public class MainActivity extends Activity {
         prefs.edit().putString("items_v2", arr.toString()).apply();
     }
 
-    /** A BIOS file is not a game (e.g. "AetherSX2-BIOS-USA...", scph10000.bin). */
+    /**
+     * Arquivo de BIOS/firmware/chave não é jogo (ex.:
+     * "AetherSX2-BIOS-USA...", scph10000.bin, dc_boot.bin, prod.keys).
+     * O M.A.R.K nunca fornece esses arquivos; só os mantém fora da grade.
+     */
     private static boolean isBiosName(String name) {
         if (name == null) return false;
         String n = name.toLowerCase(Locale.ROOT);
@@ -629,7 +638,7 @@ public class MainActivity extends Activity {
         return n.matches(".*(^|[^a-z])bios([^a-z]|$).*");
     }
 
-    /** Removes BIOS items from the library (does not delete any file on the device). */
+    /** Tira itens de BIOS da biblioteca (não apaga arquivo nenhum do aparelho). */
     private void removeBiosItems() {
         boolean changed = false;
         for (int i = items.size() - 1; i >= 0; i--) {
@@ -648,7 +657,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** Uninstalled apps disappear from the library (shortcuts and ROMs stay). */
+    /** Apps desinstalados somem da biblioteca (atalhos e ROMs ficam). */
     private boolean pruneUninstalledApps() {
         boolean changed = false;
         for (int i = items.size() - 1; i >= 0; i--) {
@@ -694,11 +703,11 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    // ------------------------------------------------------------ installed apps
+    // ------------------------------------------------------------ apps instalados
 
     /**
-     * Broad list of launchable apps: MAIN/LAUNCHER + LEANBACK_LAUNCHER +
-     * any package with a launch intent (with QUERY_ALL_PACKAGES).
+     * Lista ampla de apps iniciáveis: MAIN/LAUNCHER + LEANBACK_LAUNCHER +
+     * qualquer pacote com intent de lançamento (com QUERY_ALL_PACKAGES).
      */
     private void loadInstalledApps() {
         installedApps.clear();
@@ -754,7 +763,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    // ------------------------------------------------------------ UI helpers
+    // ------------------------------------------------------------ helpers de UI
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -782,10 +791,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Dialog content is always scrollable and height-limited to the
-     * screen: the AlertDialog buttons stay pinned in the footer, visible
-     * in portrait, in landscape and with large fonts. (In v4, message +
-     * list in the same dialog pushed the options off screen.)
+     * Conteúdo de diálogo sempre rolável e com altura limitada à tela:
+     * os botões do AlertDialog ficam fixos no rodapé, visíveis em retrato,
+     * na horizontal e com fonte grande. (Na v4, mensagem + lista no mesmo
+     * diálogo empurrava as opções para fora da tela.)
      */
     private ScrollView scrollableDialog(View content) {
         return scrollableDialog(content, 0);
@@ -810,14 +819,14 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Scrollable dialog text (replaces setMessage). */
+    /** Texto de diálogo rolável (substitui setMessage). */
     private ScrollView dialogMessage(String message) {
         TextView t = text(message, 15, TEXT, false);
         t.setPadding(dp(24), dp(16), dp(24), dp(8));
         return scrollableDialog(t);
     }
 
-    /** Simple button inside a dialog's content. */
+    /** Botão simples dentro do conteúdo de um diálogo. */
     private TextView dialogButton(String label, boolean primary) {
         TextView b = text(label, 15, primary ? ACCENT_DARK : TEXT, true);
         b.setGravity(Gravity.CENTER);
@@ -829,7 +838,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** Default vertical dialog form box, already scrollable. */
+    /** Caixa vertical padrão de formulário de diálogo, já rolável. */
     private LinearLayout dialogBox() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -877,7 +886,7 @@ public class MainActivity extends Activity {
         return "Boa noite, senhor Stark";
     }
 
-    /** Root with a background skin behind the content. */
+    /** Raiz com skin de fundo atrás do conteúdo. */
     private FrameLayout rootWithBackground() {
         FrameLayout root = new FrameLayout(this);
         backgroundView = new BackgroundView(this);
@@ -921,13 +930,13 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    // ------------------------------------------------------------ Hub screen
+    // ------------------------------------------------------------ tela do Hub
 
     private void showHub() {
         onPickerScreen = false;
         FrameLayout root = rootWithBackground();
 
-        // Only the games: a grid of covers filling the screen.
+        // Só os jogos: grade de capas ocupando a tela.
         hubGrid = new GridView(this);
         hubColumns = computeColumns();
         hubGrid.setNumColumns(hubColumns);
@@ -946,7 +955,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
 
-        // Temporary search (opens from the ball, closes with ×).
+        // Busca temporária (abre pela bolinha, fecha no ×).
         hubSearchBar = new LinearLayout(this);
         hubSearchBar.setOrientation(LinearLayout.HORIZONTAL);
         hubSearchBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -974,7 +983,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
 
-        // The ball: small, in the bottom corner, opens the menu with everything.
+        // A bolinha: pequena, no canto inferior, abre o menu com tudo.
         TextView ball = text("≡", 20, ACCENT_DARK, true);
         ball.setGravity(Gravity.CENTER);
         ball.setBackground(rounded(ACCENT, 0, 24));
@@ -1017,19 +1026,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Ball menu (v12, trimmed): search, show, add, covers,
-     *  emulators, automatic opening and settings. Filters, covers and
-     *  appearance are grouped in submenus; import shortcut/manual
-     *  shortcut are gone (a GameHub game is added by name and opens via
-     *  the home-screen shortcut). */
+    /** Menu da bolinha (v12, enxuto): buscar, mostrar, adicionar, capas,
+     *  emuladores, abertura automática e configurações. Filtros, capas e
+     *  visual ficam agrupados em submenus; importar atalho/atalho manual
+     *  saíram (o jogo do GameHub entra pelo nome e abre pelo atalho da
+     *  tela inicial). */
     private void showBallMenu() {
         final boolean consoleOn = isDefaultHomeApp();
         final List<String> labels = new ArrayList<String>();
         final List<Integer> actions = new ArrayList<Integer>();
         labels.add("Buscar"); actions.add(0);
         if (consoleOn) {
-            // Console mode: access to phone/settings/all
-            // apps without leaving the grid (don't lose the rest of the phone).
+            // Modo console: acesso a telefone/configurações/todos os
+            // apps sem sair da grade (não ficar sem o resto do celular).
             labels.add("Todos os apps"); actions.add(22);
         }
         labels.add("Mostrar: " + filterLabel()); actions.add(1);
@@ -1040,8 +1049,8 @@ public class MainActivity extends Activity {
         labels.add("Emuladores"); actions.add(10);
         labels.add("Abertura automática: " + gameHubAutoStateLabel());
         actions.add(21);
-        // Always visible (on or off): it is the way in AND the way out
-        // of console mode, so nobody gets trapped like in v4.
+        // Sempre visível (ligado ou desligado): é a entrada E a saída
+        // do modo console, para nunca ficar preso como na v4.
         labels.add((consoleOn ? "\u2713 " : "")
                 + "Modo console (tela inicial): "
                 + (consoleOn ? "ligado" : "desligado"));
@@ -1080,7 +1089,7 @@ public class MainActivity extends Activity {
         return Catalog.displayName(filter);
     }
 
-    /** Grouped covers: download from the internet or restore the originals. */
+    /** Capas agrupadas: baixar da internet ou voltar às originais. */
     private void showCoversMenu() {
         new AlertDialog.Builder(this)
                 .setTitle("Capas")
@@ -1097,9 +1106,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Dynamic filter: only the systems actually in the library appear
-     * (in catalog order), plus All/Favorites/Recents and PC/Apps/
-     * Shortcuts when they exist.
+     * Filtro dinâmico: só aparecem os sistemas que estão de fato na
+     * biblioteca (na ordem do catálogo), além de Todos/Favoritos/
+     * Recentes e PC/Apps/Atalhos quando existem.
      */
     private void showFilterDialog() {
         final List<String> values = new ArrayList<String>();
@@ -1224,13 +1233,13 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------ console mode
+    // ------------------------------------------------------------ modo console
 
     /**
-     * Is M.A.R.K really the default home app right now?
-     * Real detection in the system (HOME role or HOME intent
-     * resolution), never a saved preference — the state shown in the
-     * ball is always the real state.
+     * O M.A.R.K é de verdade o app de tela inicial padrão agora?
+     * Detecção real no sistema (papel HOME ou resolução do intent
+     * HOME), nunca uma preferência salva — o estado mostrado na
+     * bolinha é sempre o estado de verdade.
      */
     private boolean isDefaultHomeApp() {
         try {
@@ -1257,10 +1266,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Turn console mode on/off. Short dialog first, explaining what
-     * changes and how to go back; the switch itself is always confirmed
-     * by the user on the system screen (the app never becomes the
-     * default on its own).
+     * Ligar/desligar o modo console. Diálogo curto antes, explicando o
+     * que muda e como voltar; a troca em si é sempre confirmada pelo
+     * usuário na tela do sistema (o app não vira padrão sozinho).
      */
     private void showConsoleModeDialog() {
         if (isDefaultHomeApp()) {
@@ -1312,10 +1320,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Requests the home-screen role through the official flow
-     * (RoleManager ROLE_HOME, Android 10+): the system shows the
-     * confirmation. If the role is unavailable or the request fails,
-     * it falls back to the system's default-apps screen.
+     * Pede o papel de tela inicial pelo fluxo oficial (RoleManager
+     * ROLE_HOME, Android 10+): o sistema mostra a confirmação. Se o
+     * papel não estiver disponível ou o pedido falhar, cai para a
+     * tela de apps padrão do sistema.
      */
     private void requestHomeRole() {
         if (Build.VERSION.SDK_INT >= 29) {
@@ -1332,16 +1340,16 @@ public class MainActivity extends Activity {
                     return;
                 }
             } catch (Exception ignored) {
-                // No role flow on this device: default-apps screen.
+                // Sem fluxo de papel neste aparelho: tela de padrões.
             }
         }
         openDefaultHomeSettings();
     }
 
     /**
-     * Opens the system screen to pick the home app directly (turning
-     * console mode off, or turning it on without RoleManager), with
-     * graceful fallbacks down to the general Settings.
+     * Abre direto a tela do sistema para escolher o app de tela
+     * inicial (desligar o modo console, ou ligar sem RoleManager),
+     * com fallbacks graciosos até as Configurações gerais.
      */
     private void openDefaultHomeSettings() {
         String[] actions = {
@@ -1355,7 +1363,7 @@ public class MainActivity extends Activity {
                         REQ_HOME_SETTINGS);
                 return;
             } catch (Exception ignored) {
-                // Try the next screen.
+                // Tenta a próxima tela.
             }
         }
         pendingConsoleAction = 0;
@@ -1363,7 +1371,7 @@ public class MainActivity extends Activity {
                 + "padrão \u2192 App da tela inicial.");
     }
 
-    /** Back from the system screen: report the real result. */
+    /** Ao voltar da tela do sistema: avisa o resultado de verdade. */
     private void onConsoleFlowReturned() {
         int action = pendingConsoleAction;
         pendingConsoleAction = 0;
@@ -1388,9 +1396,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * All installed apps (phone, settings, everything), with search:
-     * tapping opens the app. This is the access to the rest of the
-     * phone in console mode, besides the grid's Apps filter/search.
+     * Todos os apps instalados (telefone, configurações, tudo), com
+     * busca: tocar abre o app. É o acesso ao resto do celular no modo
+     * console, além do filtro Apps/busca da grade.
      */
     private void showAllApps() {
         showAppChooser("Todos os apps — toque para abrir",
@@ -1414,7 +1422,7 @@ public class MainActivity extends Activity {
                 });
     }
 
-    // ------------------------------------------------------------ emulators screen
+    // ------------------------------------------------------------ tela de emuladores
 
     private void showEmulatorsScreen() {
         onPickerScreen = true;
@@ -1438,8 +1446,8 @@ public class MainActivity extends Activity {
         content.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Only systems with a detected emulator or a game in the library;
-        // the rest of the catalog comes in via "Adicionar manualmente".
+        // Só sistemas com emulador detectado ou jogo na biblioteca;
+        // o resto do catálogo entra pelo "Adicionar manualmente".
         List<String> systems = new ArrayList<String>();
         for (Catalog.SysDef def : Catalog.all()) {
             boolean relevant = !emulatorsForSystem(def.id).isEmpty();
@@ -1575,6 +1583,8 @@ public class MainActivity extends Activity {
         if (MODE_RETROARCH.equals(mode)) return "Abre no RetroArch (core)";
         if (MODE_VITA3K.equals(mode)) return "Abre o jogo (Vita3K, title ID)";
         if (MODE_SWITCH.equals(mode)) return "Abre o jogo (Eden/Switch)";
+        if (MODE_RETRO_GAMEBOY.equals(mode))
+            return "Entra no jogo (Retro Gameboy, automático)";
         if (MODE_OPEN.equals(mode)) return "Só abre o app";
         return "Abre o arquivo do jogo";
     }
@@ -1604,12 +1614,14 @@ public class MainActivity extends Activity {
                                         "RetroArch (core do sistema)",
                                         "Vita3K (title ID)",
                                         "Eden/Switch (arquivo)",
+                                        "Retro Gameboy (entra no jogo, automático)",
                                         "Só abrir o app"
                                 };
                                 final String[] modes = {
                                         MODE_VIEW, MODE_BOOTPATH, MODE_GAMEPATH,
                                         MODE_DOLPHIN, MODE_RETROARCH,
-                                        MODE_VITA3K, MODE_SWITCH, MODE_OPEN
+                                        MODE_VITA3K, MODE_SWITCH,
+                                        MODE_RETRO_GAMEBOY, MODE_OPEN
                                 };
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("Como o " + app.label + " abre um jogo?")
@@ -1786,7 +1798,7 @@ public class MainActivity extends Activity {
             coverFrame.addView(t, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        // System badge
+        // Selinho do sistema
         TextView badge = text(Catalog.displayName(it.system), 9, ACCENT, true);
         badge.setPadding(dp(6), dp(2), dp(6), dp(2));
         badge.setBackground(rounded(Color.argb(190, 12, 13, 15), 0, 8));
@@ -1837,7 +1849,7 @@ public class MainActivity extends Activity {
         return frame;
     }
 
-    // ------------------------------------------------------------ item options
+    // ------------------------------------------------------------ opções do item
 
     private void showItemOptions(final Item it) {
         final List<String> labels = new ArrayList<String>();
@@ -1851,16 +1863,16 @@ public class MainActivity extends Activity {
             labels.add("Sistema: " + Catalog.displayName(it.system)); actions.add(4);
             labels.add("Emulador: " + emulatorDisplayName(it)); actions.add(5);
         }
-        // PC game (v12): only what works and what is needed. Opening
-        // via the home-screen shortcut is always on in official GameHub;
-        // teaching the shortcut fixes it when it is not found on its own
-        // (teaching again replaces the previous one). Launcher, IDs and
-        // internal path left the menu — the data is still kept underneath.
-        // GameHub Lite/GameNative open directly, no teaching needed.
+        // Jogo de PC (v12): só o que funciona e o que precisa. A abertura
+        // pelo atalho da tela inicial é sempre ligada no GameHub oficial;
+        // ensinar o atalho resolve quando ele não é achado sozinho (ensinar
+        // de novo substitui o anterior). Lançador, IDs e caminho interno
+        // saíram do menu — os dados continuam guardados por baixo.
+        // GameHub Lite/GameNative abrem direto, sem precisar ensinar.
         if (Item.TYPE_PC.equals(it.type)
                 && Item.LAUNCHER_OFFICIAL.equals(resolvePcLauncher(it))) {
-            // In console mode the GameHub shortcut is not on the grid:
-            // teaching happens inside GameHub.
+            // No modo console o atalho do GameHub não está na grade:
+            // ensinar é dentro do GameHub.
             labels.add(isDefaultHomeApp()
                     ? "Ensinar abertura no GameHub"
                     : "Ensinar atalho da tela inicial");
@@ -1924,7 +1936,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** Manual system fix: the whole catalog + "not sure". */
+    /** Correção manual do sistema: catálogo inteiro + "não sei". */
     private void showSystemDialog(final Item it, final boolean launchAfter) {
         final List<Catalog.SysDef> defs = Catalog.all();
         final String[] systems = new String[defs.size() + 1];
@@ -1944,8 +1956,8 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         if (!systems[which].equals(it.system)) {
                             it.system = systems[which];
-                            // The chosen emulator was for the old system:
-                            // back to automatic for the new system.
+                            // Emulador escolhido era do sistema antigo:
+                            // volta ao automático do sistema novo.
                             it.emulatorPkg = "";
                         }
                         saveItems();
@@ -1958,7 +1970,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------ opening items
+    // ------------------------------------------------------------ abrir itens
 
     private void launchItem(Item it) {
         if (Item.TYPE_ROM.equals(it.type)) {
@@ -2032,17 +2044,17 @@ public class MainActivity extends Activity {
         if (FILTER_RECENT.equals(filter)) refreshHubGrid();
     }
 
-    // ------------------------------------------------------------ emulators
+    // ------------------------------------------------------------ emuladores
 
     /**
-     * All recognized and installed emulators: known list + heuristic by
-     * name/package + the user's manual ones. Cached per session; call
-     * invalidateEmulators() after adding/removing a manual one.
+     * Todos os emuladores reconhecidos e instalados: lista conhecida +
+     * heurística por nome/pacote + manuais do usuário. Cache por sessão;
+     * chame invalidateEmulators() após adicionar/remover manual.
      */
     private List<Emu> detectEmulators() {
         if (detectedEmus != null) return detectedEmus;
         List<Emu> result = new ArrayList<Emu>();
-        Set<String> seen = new HashSet<String>(); // system|package
+        Set<String> seen = new HashSet<String>(); // sistema|pacote
 
         for (Emu emu : knownEmulators()) {
             if (isInstalled(emu.pkg) && seen.add(emu.system + "|" + emu.pkg)) {
@@ -2050,7 +2062,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Heuristic: any installed app that looks like an emulator.
+        // Heurística: qualquer app instalado com cara de emulador.
         try {
             for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
                 String pkg = ai.packageName;
@@ -2064,7 +2076,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
 
-        // The user's manual ones beat the heuristic for the same package/system.
+        // Manuais do usuário vencem a heurística do mesmo pacote/sistema.
         for (Emu emu : manualEmulators()) {
             if (!isInstalled(emu.pkg)) continue;
             for (int i = result.size() - 1; i >= 0; i--) {
@@ -2091,7 +2103,12 @@ public class MainActivity extends Activity {
         detectedEmus = null;
     }
 
-    /** Recognizes an emulator by name/package; null if it does not look like one. */
+    /**
+     * Reconhece emulador pelo nome/pacote usando as palavras-chave do
+     * catálogo; null se não parecer emulador. RetroArch fica de fora
+     * da heurística: ele já entra pela lista conhecida, um por sistema
+     * com o core certo.
+     */
     private Emu heuristicEmulator(String pkg, String label, String hay) {
         if (hay.contains("retroarch")) return null;
         for (Catalog.SysDef def : Catalog.all()) {
@@ -2102,7 +2119,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        // Generic terms only in the package, so as not to catch just any app.
+        // Termos genéricos só no pacote, para não pegar app qualquer.
         String p = pkg.toLowerCase(Locale.ROOT);
         if (p.contains("ps2") && (p.contains("emu") || p.contains("play"))) {
             return new Emu(pkg, label, Item.SYS_PS2, MODE_VIEW, 50);
@@ -2176,15 +2193,15 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Emulator that opens this game: the one chosen for the game, else
-     * the system default, else the first detected. Never "install an
-     * emulator" when one has been detected.
+     * Emulador que abre este jogo: o escolhido no jogo, senão o padrão do
+     * sistema, senão o primeiro detectado. Nunca "instale um emulador"
+     * havendo um detectado.
      */
     private Emu resolveEmulator(Item it) {
         Emu emu = findEmulator(it.system, it.emulatorPkg);
         if (emu != null) return emu;
         if (it.emulatorPkg != null && !it.emulatorPkg.isEmpty() && isInstalled(it.emulatorPkg)) {
-            // Manually chosen and installed, even if not detected.
+            // Escolhido manualmente e instalado, mesmo fora da detecção.
             Catalog.SysDef def = Catalog.byId(it.system);
             if (def != null && def.retroCore != null
                     && it.emulatorPkg.startsWith("com.retroarch")) {
@@ -2261,7 +2278,7 @@ public class MainActivity extends Activity {
                 + "bolinha \u2192 Emuladores.";
     }
 
-    /** Short PS3 explanation: it does not run on the phone. */
+    /** Explicação curta do PS3: não roda no celular. */
     private void showPs3Explanation(int count) {
         String found = count > 0
                 ? "Achei " + count + (count == 1 ? " arquivo" : " arquivos")
@@ -2300,8 +2317,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         if (MODE_RETROARCH.equals(emu.mode)) {
-            // A core not downloaded in RetroArch = black screen with no
-            // warning from it; warn first, with the exact core name.
+            // Core não baixado no RetroArch = tela preta sem aviso dele;
+            // avisar antes, com o nome exato do core que falta baixar.
             toast("Abrindo no RetroArch (core "
                     + coreDisplayName(emu.core) + "). Se ficar tela preta, "
                     + "baixe esse core no RetroArch: Online Updater "
@@ -2317,6 +2334,24 @@ public class MainActivity extends Activity {
             toast("Switch é pesado no S20 FE, senhor Stark: jogo leve "
                     + "vai, jogo grande pode engasgar ou nem abrir.");
         }
+        boolean retroGameboy = MODE_RETRO_GAMEBOY.equals(emu.mode)
+                || Catalog.PKG_RETRO_GAMEBOY.equals(emu.pkg);
+        if (retroGameboy) {
+            // Mark 27: esse emulador ignora o VIEW da ROM e cai na
+            // tela inicial dele. A automação de acessibilidade entra
+            // junto, procura o jogo já importado na biblioteca dele
+            // e toca nele (e em Jogar/Continuar, se aparecer).
+            if (GameHubAutoService.isRunning()) {
+                GameHubAutoService.armRetroGameboy(this, it.name,
+                        fileNameFromUri(uri), emu.pkg);
+            } else {
+                toast("Esse emulador só entra no jogo com a "
+                        + "acessibilidade do M.A.R.K ligada, senhor "
+                        + "Stark: ligue em Configurações do M.A.R.K "
+                        + "\u2192 Abertura automática. Sem ela, ele "
+                        + "abre só na tela inicial dele.");
+            }
+        }
         if (tryLaunchWithEmulator(it, emu, uri)) {
             GameHubAutoService.armPortableConsole(this, emu.pkg, it.name);
             markUsed(it);
@@ -2326,7 +2361,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Tries a known activity, then the package, then the launch intent. */
+    /** Tenta activity conhecida, depois o pacote, depois a intent de lançamento. */
     private boolean tryLaunchWithEmulator(Item it, Emu emu, Uri uri) {
         List<Intent> attempts = new ArrayList<Intent>();
         for (String activity : emu.activities) {
@@ -2367,10 +2402,25 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Nome do arquivo da ROM a partir do URI (para a automação). */
+    private String fileNameFromUri(Uri uri) {
+        try {
+            String decoded = Uri.decode(uri.toString());
+            int slash = decoded.lastIndexOf('/');
+            String name = slash >= 0
+                    ? decoded.substring(slash + 1) : decoded;
+            int colon = name.lastIndexOf(':');
+            if (colon >= 0) name = name.substring(colon + 1);
+            return name;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /**
-     * Real file path from the granted folder URI
-     * (primary:ROMs/game.sfc -> /storage/emulated/0/ROMs/game.sfc).
-     * RetroArch needs a path, not content://. Null if not possible.
+     * Caminho real do arquivo a partir do URI da pasta concedida
+     * (primary:ROMs/jogo.sfc -> /storage/emulated/0/ROMs/jogo.sfc).
+     * O RetroArch pede caminho, não content://. Null se não der.
      */
     private String realPathFromUri(Uri uri) {
         try {
@@ -2394,10 +2444,10 @@ public class MainActivity extends Activity {
 
 
     /**
-     * Title ID of a Vita game (e.g. PCSE00546): from the .psvita file
-     * (text holding the ID, the frontend convention), the file name or
-     * the folder. Null when not found — then the game still needs to be
-     * installed inside Vita3K.
+     * Title ID de um jogo de Vita (ex.: PCSE00546): do arquivo .psvita
+     * (texto com o ID dentro, convenção dos frontends), do nome do
+     * arquivo ou da pasta. Null se não achar — aí o jogo ainda precisa
+     * ser instalado dentro do Vita3K.
      */
     private String vitaTitleId(Item it, Uri uri) {
         Pattern idPattern = Pattern.compile("\\b[A-Z]{4}\\d{5}\\b");
@@ -2442,8 +2492,8 @@ public class MainActivity extends Activity {
             intent.setData(uri);
             intent.putExtra("GamePath", uri.toString());
         } else if (MODE_EXPLUS.equals(emu.mode)) {
-            // .emu family (Snes9x EX+, MD.emu, NES.emu...): VIEW on the
-            // file + Uri extra, as the frontends call it.
+            // Família .emu (Snes9x EX+, MD.emu, NES.emu...): VIEW no
+            // arquivo + extra Uri, como os frontends chamam.
             intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/octet-stream");
             intent.putExtra("Uri", uri);
@@ -2452,9 +2502,9 @@ public class MainActivity extends Activity {
             intent.setData(uri);
             intent.putExtra("AutoStartFile", uri.toString());
         } else if (MODE_VITA3K.equals(emu.mode)) {
-            // Vita3K: an installed game launches by title ID, the way
-            // frontends do (AppStartParameters {"-r", titleId}).
-            // With no title ID found, opens Vita3K to install it there.
+            // Vita3K: jogo instalado abre pelo title ID, como os
+            // frontends fazem (AppStartParameters {"-r", titleId}).
+            // Sem title ID achável, abre o Vita3K para instalar lá.
             intent = new Intent(Intent.ACTION_MAIN);
             String titleId = vitaTitleId(it, uri);
             if (titleId != null) {
@@ -2463,12 +2513,12 @@ public class MainActivity extends Activity {
             }
             intent.setData(uri);
         } else if (MODE_SWITCH.equals(emu.mode)) {
-            // Yuzu/Eden lineage: VIEW on the game file.
+            // Linhagem Yuzu/Eden: VIEW no arquivo do jogo.
             intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/octet-stream");
         } else if (MODE_RETROARCH.equals(emu.mode)) {
-            // RetroArch: ROM + LIBRETRO (full path of the core in the
-            // installed package's default cores folder).
+            // RetroArch: ROM + LIBRETRO (caminho completo do core na
+            // pasta padrão de cores do pacote instalado).
             intent = new Intent(Intent.ACTION_MAIN);
             String path = realPathFromUri(uri);
             intent.putExtra("ROM", path != null ? path : uri.toString());
@@ -2476,7 +2526,22 @@ public class MainActivity extends Activity {
             intent.putExtra("LIBRETRO",
                     "/data/data/" + emu.pkg + "/cores/" + core);
             intent.setData(uri);
-        } else { // MODE_VIEW / generic (ARMSX2, Play!, DamonPS2, RetroArch…)
+        } else if (MODE_RETRO_GAMEBOY.equals(emu.mode)) {
+            // VIEW com a ROM e extras comuns de frontend; quem entra
+            // no jogo de verdade é a automação armada no launchRom,
+            // porque esse emulador ignora a intent e abre na tela
+            // inicial dele (relato do Mark 26).
+            intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/octet-stream");
+            String path = realPathFromUri(uri);
+            if (path != null) {
+                intent.putExtra("rom", path);
+                intent.putExtra("path", path);
+                intent.putExtra("GamePath", path);
+                intent.putExtra("bootPath", path);
+            }
+            intent.putExtra("Uri", uri);
+        } else { // MODE_VIEW / genérico (DuckStation, melonDS, Flycast…)
             intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/octet-stream");
         }
@@ -2493,13 +2558,13 @@ public class MainActivity extends Activity {
         return intent;
     }
 
-    // ------------------------------------------------------------ add menu
+    // ------------------------------------------------------------ menu adicionar
 
     private void showAddMenu() {
         showBallMenu();
     }
 
-    // ------------------------------------------------------------ app picker
+    // ------------------------------------------------------------ seletor de apps
 
     private void showAppPicker() {
         onPickerScreen = true;
@@ -2569,7 +2634,7 @@ public class MainActivity extends Activity {
         refreshPickerList();
     }
 
-    /** Syncs app items with the selection, preserving favorite/cover/name. */
+    /** Sincroniza itens de app com a seleção, preservando favorito/capa/nome. */
     private void syncAppItems() {
         Map<String, Item> existing = new HashMap<String, Item>();
         for (Item it : items) {
@@ -2666,7 +2731,7 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    /** Dialog with search to pick an app (manual shortcut / emulator). */
+    /** Diálogo com busca para escolher um app (atalho manual / emulador). */
     private void showAppChooser(String title, final AppChosen callback) {
         loadInstalledApps();
         LinearLayout box = new LinearLayout(this);
@@ -2743,11 +2808,11 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
-    // ------------------------------------------------------------ shortcuts
+    // ------------------------------------------------------------ atalhos
 
     /**
-     * Imports a shortcut created by another app (e.g. a GameHub/Winlator game):
-     * picks who creates shortcuts, requests it, captures intent+name+icon.
+     * Importa um atalho criado por outro app (ex.: jogo do GameHub/Winlator):
+     * escolhe quem cria atalhos, pede o atalho e captura intent+nome+ícone.
      */
     private void startShortcutImport() {
         List<ResolveInfo> providers;
@@ -2763,7 +2828,7 @@ public class MainActivity extends Activity {
                 gameHubOffers = true;
             }
         }
-        // A GameHub game is added by name, the simple way.
+        // Jogo do GameHub entra pelo nome, do jeito simples.
         if (providers.isEmpty() || (isInstalled(PKG_GAMEHUB) && !gameHubOffers)) {
             new AlertDialog.Builder(this)
                     .setTitle("Importar atalho")
@@ -2842,7 +2907,7 @@ public class MainActivity extends Activity {
             it.pkg = shortcutIntent.getPackage();
         }
 
-        // Icon: direct bitmap or a resource from another app.
+        // Ícone: bitmap direto ou recurso de outro app.
         Bitmap iconBitmap = null;
         Object iconExtra = data.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON);
         if (iconExtra instanceof Bitmap) {
@@ -2888,7 +2953,7 @@ public class MainActivity extends Activity {
         return bmp;
     }
 
-    /** Manual shortcut: name + target app (+ optional image). Opens the chosen app. */
+    /** Atalho manual: nome + app alvo (+ imagem opcional). Abre o app escolhido. */
     private void startManualShortcut() {
         LinearLayout box = dialogBox();
         TextView info = text("Ele abre o app que você escolher no passo seguinte "
@@ -2942,7 +3007,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------ ROM folder
+    // ------------------------------------------------------------ pasta de ROMs
 
     private void showFolderSystemDialog() {
         List<Catalog.SysDef> defs = Catalog.all();
@@ -3054,8 +3119,8 @@ public class MainActivity extends Activity {
                             toast(added + (added == 1 ? " jogo adicionado" : " jogos adicionados")
                                     + ", senhor Stark.");
                         }
-                        // PS3 (explanation) -> ambiguous-system question,
-                        // once per folder -> cover offer.
+                        // PS3 (explicação) -> sistema dos ambíguos, uma
+                        // pergunta por pasta -> oferta de capas.
                         final Runnable afterQuestions = new Runnable() {
                             @Override public void run() {
                                 if (!addedItems.isEmpty()) {
@@ -3124,7 +3189,7 @@ public class MainActivity extends Activity {
 
     private static class ImageEntry {
         String uri;
-        String base; // name without extension
+        String base; // nome sem extensão
         String path;
         ImageEntry(String uri, String base, String path) {
             this.uri = uri;
@@ -3155,8 +3220,8 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return found;
         }
-        // The chosen folder's name also identifies the system
-        // (picking the "SNES" or "PS3" folder directly, for example).
+        // O nome da pasta escolhida também identifica o sistema
+        // (escolher direto a pasta "SNES" ou "PS3", por exemplo).
         String rootPath = "";
         int colon = rootId.indexOf(':');
         if (colon >= 0 && colon + 1 < rootId.length()) {
@@ -3238,8 +3303,8 @@ public class MainActivity extends Activity {
                 if (cursor != null) cursor.close();
             }
         }
-        // A .bin/.img with a same-named .cue is that game's data
-        // track: keep only the .cue, no duplicate in the grid.
+        // .bin/.img com .cue do mesmo nome é a faixa de dados do
+        // mesmo jogo: fica só o .cue, sem duplicar na grade.
         for (int i = found.size() - 1; i >= 0; i--) {
             Item it = found.get(i);
             String decoded = Uri.decode(it.uri);
@@ -3251,7 +3316,7 @@ public class MainActivity extends Activity {
                 if (cueBases.contains(key)) found.remove(i);
             }
         }
-        // Local cover: an image with the same name as the game in the scanned folder.
+        // Capa local: imagem com o mesmo nome do jogo na pasta escaneada.
         for (Item it : found) {
             ImageEntry img = matchLocalCover(it, images);
             if (img != null) {
@@ -3266,7 +3331,7 @@ public class MainActivity extends Activity {
         return found;
     }
 
-    /** Local image with the same name as the game; prefers covers/boxart/artwork. */
+    /** Imagem local com o mesmo nome do jogo; prefere covers/boxart/artwork. */
     private ImageEntry matchLocalCover(Item it, List<ImageEntry> images) {
         String gameKey = coverNormalize(it.name);
         String fileKey = coverNormalize(baseName(Uri.decode(it.uri)
@@ -3288,7 +3353,10 @@ public class MainActivity extends Activity {
         return best;
     }
 
-    /** Decides a file's system; null = not a known game. */
+    /**
+     * Decide o sistema de um arquivo pelo catálogo; null = não é jogo
+     * conhecido. BIOS/firmware e pasta de BIOS ficam fora da grade.
+     */
     private String systemForFile(String fileName, String path, String chosenSystem) {
         if (isBiosName(fileName)) return null;
         if (path != null) {
@@ -3303,7 +3371,7 @@ public class MainActivity extends Activity {
         if (dot < 0) return null;
         String ext = lower.substring(dot + 1);
 
-        // PC/Steam game file (frontends and GameHub): valid in any folder.
+        // Arquivo de jogo PC/Steam (frontends e GameHub): vale em qualquer pasta.
         if (ext.equals("steam") || ext.equals("steamappid") || ext.equals("pcgame")) {
             return Item.SYS_PC;
         }
@@ -3311,7 +3379,7 @@ public class MainActivity extends Activity {
         return Catalog.detect(ext, path, chosenSystem);
     }
 
-    /** Folder (document path) of a scanned item. */
+    /** Pasta (caminho do documento) de um item escaneado. */
     private String parentPathOfUri(String uri) {
         String decoded = Uri.decode(uri);
         int colon = decoded.lastIndexOf(':');
@@ -3321,10 +3389,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Ambiguous extension with no folder clue: asks the system once
-     * per folder and applies it to all its games. "Deixar sem sistema"
-     * keeps the "Sem sistema" badge and fixing stays in the game
-     * menu (Sistema: ...).
+     * Extensão ambígua sem pista de pasta: pergunta o sistema uma vez
+     * por pasta e aplica a todos os jogos dela. "Deixar sem sistema"
+     * mantém o selo "Sem sistema" e a correção continua no menu do
+     * jogo (Sistema: ...).
      */
     private void askAmbiguousSystems(final List<Item> addedItems,
                                      final Runnable onDone) {
@@ -3403,7 +3471,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** Reads the Steam AppID from a .steam/.steamappid/.pcgame file. */
+    /** Lê o Steam AppID de um arquivo .steam/.steamappid/.pcgame. */
     private String readSteamAppId(Uri fileUri) {
         InputStream in = null;
         try {
@@ -3429,7 +3497,7 @@ public class MainActivity extends Activity {
 
     private String cleanGameName(String fileName) {
         String name = fileName;
-        // Removes stacked extensions (e.g. game.iso.gz -> game).
+        // Remove extensões empilhadas (ex.: jogo.iso.gz -> jogo).
         for (int i = 0; i < 2; i++) {
             int dot = name.lastIndexOf('.');
             if (dot <= 0) break;
@@ -3445,11 +3513,11 @@ public class MainActivity extends Activity {
         return name.isEmpty() ? fileName : name;
     }
 
-    // ------------------------------------------------------------ covers
+    // ------------------------------------------------------------ capas
 
     /**
-     * Normalizes a title to match game x cover: no region/tags in
-     * parentheses, no accents/punctuation, lowercase.
+     * Normaliza um título para casar jogo x capa: sem região/tags entre
+     * parênteses, sem acento/pontuação, minúsculas.
      */
     private static String coverNormalize(String name) {
         if (name == null) return "";
@@ -3466,17 +3534,17 @@ public class MainActivity extends Activity {
         return n;
     }
 
-    /** Does the game already have a valid cover file on the device? */
+    /** Jogo já tem arquivo de capa válido no aparelho? */
     private boolean hasCoverFile(Item it) {
         return it.coverPath != null && !it.coverPath.isEmpty()
                 && new File(it.coverPath).isFile();
     }
 
     /**
-     * Games (ROM/PC) still without a cover. A game whose original cover
-     * was restored only downloads again if the user runs "Download
-     * covers from the internet" manually (includeRestored=true);
-     * automatic offers respect that choice.
+     * Jogos (ROM/PC) ainda sem capa. Quem restaurou a capa original só
+     * volta a baixar se o usuário rodar "Baixar capas da internet"
+     * manualmente (includeRestored=true); ofertas automáticas respeitam
+     * a escolha.
      */
     private List<Item> missingCoverItems(Item exclude) {
         return missingCoverItems(exclude, false);
@@ -3488,8 +3556,8 @@ public class MainActivity extends Activity {
         for (Item it : items) {
             if (exclude != null && it.id.equals(exclude.id)) continue;
             if (!Item.TYPE_ROM.equals(it.type) && !Item.TYPE_PC.equals(it.type)) continue;
-            if (hasCoverFile(it)) continue; // already has one: do not download again
-            // A manually chosen cover is never overwritten by the automatic search.
+            if (hasCoverFile(it)) continue; // já tem: não baixa de novo
+            // Capa manual nunca é sobrescrita pela busca automática.
             if ("manual".equals(it.coverSource) && hasCoverFile(it)) continue;
             if (it.coverOriginal && !includeRestored) continue;
             targets.add(it);
@@ -3497,7 +3565,7 @@ public class MainActivity extends Activity {
         return targets;
     }
 
-    /** Deletes only the internal copy of the cover; never a file in the user's folder. */
+    /** Apaga só a cópia interna da capa; nunca arquivo da pasta do usuário. */
     private void deleteInternalCover(Item it) {
         if (it.coverPath == null || it.coverPath.isEmpty()) return;
         try {
@@ -3513,9 +3581,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Restoring a game's original cover: app/shortcut goes back to the
-     * icon, ROM goes back to the generated cover (initial + system) and
-     * a GameHub game with an AppID goes back to the official Steam cover.
+     * Voltar à capa original de um jogo: app/atalho volta ao ícone,
+     * ROM volta à capa gerada (inicial + sistema) e jogo do GameHub
+     * com AppID volta à capa oficial da Steam.
      */
     private void restoreOriginalCover(final Item it) {
         deleteInternalCover(it);
@@ -3551,7 +3619,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Restore the original cover of every game, with confirmation. */
+    /** Restaurar a capa original de todos os jogos, com confirmação. */
     private void confirmRestoreAllCovers() {
         int withCover = 0;
         for (Item it : items) {
@@ -3614,7 +3682,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** After adding games: offers to download the covers right away. */
+    /** Depois de adicionar jogos: oferece baixar as capas na hora. */
     private void offerCoverDownload(Item exclude) {
         final List<Item> missing = missingCoverItems(exclude);
         if (missing.isEmpty()) return;
@@ -3636,17 +3704,18 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Downloads covers FROM THE INTERNET for every game without one, in one tap:
-     * ROMs from Libretro (every catalog system), PC from Steam. A cover in the folder is only a
-     * fallback, tried afterwards — never a requirement. (In v4 the search swept
-     * the folders first, with no progress, and online seemed to never arrive.)
+     * Baixa capas DA INTERNET para todos os jogos sem capa, num toque:
+     * ROMs do Libretro (todos os sistemas do catálogo), PC da Steam.
+     * Capa na pasta é só reserva,
+     * tentada depois — nunca requisito. (Na v4 a busca varria as pastas
+     * primeiro, sem mostrar progresso, e o online parecia nunca chegar.)
      */
     private void startCoverSearch() {
         startCoverSearch(null);
     }
 
     private void startCoverSearch(Item exclude) {
-        // Manual user search: may download again even for restored ones.
+        // Busca manual do usuário: pode baixar de novo até quem restaurou.
         final List<Item> targets = missingCoverItems(exclude, true);
         if (targets.isEmpty()) {
             toast("Todos os jogos já têm capa, senhor Stark.");
@@ -3676,7 +3745,7 @@ public class MainActivity extends Activity {
                 int local = 0;
                 List<Item> remaining = new ArrayList<Item>();
 
-                // 1) Internet first: Libretro (ROMs) and Steam (PC).
+                // 1) Internet primeiro: Libretro (ROMs) e Steam (PC).
                 Map<String, List<String>> indexCache = new HashMap<String, List<String>>();
                 int doneCount = 0;
                 for (Item it : targets) {
@@ -3714,8 +3783,8 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                // 2) Optional fallback: an image with the same name in an
-                // already-granted folder. Only for those the internet did not solve.
+                // 2) Reserva opcional: imagem com o mesmo nome numa pasta
+                // já concedida. Só para quem a internet não resolveu.
                 if (!remaining.isEmpty() && !coverCancelled) {
                     mainHandler.post(new Runnable() {
                         @Override
@@ -3797,7 +3866,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** Collects images from a granted folder (recursive, with limits). */
+    /** Coleta imagens de uma pasta concedida (recursivo, com limites). */
     private void collectImages(Uri treeUri, List<ImageEntry> out) {
         String rootId;
         try {
@@ -3844,13 +3913,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Libretro cover folder for the system (catalog). */
+    /** Pasta de capas do Libretro para o sistema (catálogo). */
     private String libretroSystem(String system) {
         Catalog.SysDef def = Catalog.byId(system);
         return def != null ? def.thumbFolder : null;
     }
 
-    /** Libretro GitHub repository for the system (index fallback). */
+    /** Repositório GitHub do Libretro para o sistema (reserva do índice). */
     private String libretroRepo(String system) {
         return system.replace(' ', '_');
     }
@@ -3864,9 +3933,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Downloads the game cover from Libretro; null if not found/no
-     * network. Order: thumbnail server index → likely names directly
-     * (server and GitHub) → GitHub index if the server fails.
+     * Baixa a capa do jogo no Libretro; null se não achar/sem rede.
+     * Ordem: índice do servidor de miniaturas → nomes prováveis direto
+     * (servidor e GitHub) → índice do GitHub se o servidor falhar.
      */
     private String fetchOnlineCover(Item it, Map<String, List<String>> indexCache) {
         List<String> systems = new ArrayList<String>();
@@ -3874,8 +3943,8 @@ public class MainActivity extends Activity {
         if (known != null) {
             systems.add(known);
         } else {
-            // Undefined system (ambiguous extension with no clue):
-            // Undefined system (.iso with no clue): tries the disc systems.
+            // Sistema não definido (extensão ambígua sem pista):
+            // tenta os sistemas de disco mais prováveis.
             systems.add("Sony - PlayStation 2");
             systems.add("Sony - PlayStation Portable");
             systems.add("Sony - PlayStation");
@@ -3899,14 +3968,14 @@ public class MainActivity extends Activity {
                     }
                 }
                 if ("Named_Boxarts".equals(folder)) {
-                    // Without relying on the index: likely file names.
+                    // Sem depender do índice: nomes prováveis do arquivo.
                     for (String candidate : coverFileCandidates(it.name)) {
                         if (coverCancelled) return null;
                         String path = downloadLibretroCover(it, system, folder, candidate);
                         if (path != null) return path;
                     }
                     if (index.isEmpty()) {
-                        // Thumbnail server failed: index via GitHub.
+                        // Servidor de miniaturas falhou: índice via GitHub.
                         String ghKey = key + "|github";
                         List<String> ghIndex = indexCache.get(ghKey);
                         if (ghIndex == null) {
@@ -3926,9 +3995,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Likely cover file names: exact title and title without the tags
-     * in parentheses + common region/language. Covers, for example,
-     * "Beatmania (USA)", "Guitar Hero World Tour (USA) (En,Fr)" and
+     * Nomes prováveis do arquivo de capa: título exato e título sem as
+     * tags entre parênteses + região/idioma comuns. Cobre, por exemplo,
+     * "Beatmania (USA)", "Guitar Hero World Tour (USA) (En,Fr)" e
      * "Hatsune Miku - Project Diva (Japan, Asia)".
      */
     private List<String> coverFileCandidates(String gameName) {
@@ -3947,12 +4016,12 @@ public class MainActivity extends Activity {
     }
 
     private void addCoverCandidate(List<String> out, String title) {
-        // Libretro convention: characters illegal in a file name become _.
+        // Convenção do Libretro: caracteres ilegais em nome de arquivo viram _.
         String file = title.replaceAll("[&*/:`<>?\\\\|]", "_").trim() + ".png";
         if (!out.contains(file)) out.add(file);
     }
 
-    /** Downloads a cover file from the thumbnail server or from GitHub. */
+    /** Baixa um arquivo de capa do servidor de miniaturas ou do GitHub. */
     private String downloadLibretroCover(Item it, String system, String folder,
                                         String file) {
         String[] bases = {
@@ -3970,9 +4039,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Downloads and saves a cover image. On GitHub, regional duplicates
-     * may be symlinks served as text with the target name: in that case
-     * it follows the target once, in the same folder.
+     * Baixa e salva uma imagem de capa. No GitHub, duplicatas regionais
+     * podem ser links simbólicos servidos como texto com o nome do alvo:
+     * nesse caso segue o alvo uma vez, na mesma pasta.
      */
     private String downloadCoverImage(Item it, String url, String folderBase) {
         byte[] bytes = httpGet(url, 2 * 1024 * 1024);
@@ -3998,7 +4067,7 @@ public class MainActivity extends Activity {
         return saveBitmapInternal(bmp, "cover_" + it.id + ".png", 512);
     }
 
-    /** File list of a Libretro folder (the server's HTML index). */
+    /** Lista de arquivos de uma pasta do Libretro (índice HTML do servidor). */
     private List<String> fetchLibretroIndex(String system, String folder) {
         List<String> files = new ArrayList<String>();
         try {
@@ -4012,7 +4081,7 @@ public class MainActivity extends Activity {
             Set<String> seen = new HashSet<String>();
             while (m.find()) {
                 String href = m.group(1).replace("&amp;", "&");
-                // Accepts a relative or absolute href: the file name is what counts.
+                // Aceita href relativo ou absoluto: vale o nome do arquivo.
                 String last = href.substring(href.lastIndexOf('/') + 1);
                 String name = URLDecoder.decode(last, "UTF-8");
                 if (seen.add(name)) files.add(name);
@@ -4022,7 +4091,7 @@ public class MainActivity extends Activity {
         return files;
     }
 
-    /** Folder index via GitHub (repository tree), if the server fails. */
+    /** Índice da pasta pelo GitHub (árvore do repositório), se o servidor falhar. */
     private List<String> fetchGithubIndex(String system, String folder) {
         List<String> files = new ArrayList<String>();
         try {
@@ -4075,7 +4144,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Best cover file for the title, or null if nothing similar. */
+    /** Melhor arquivo de capa para o título, ou null se nada parecido. */
     private String bestCoverMatch(String gameName, List<String> files) {
         String gameKey = coverNormalize(gameName);
         if (gameKey.isEmpty()) return null;
@@ -4097,7 +4166,7 @@ public class MainActivity extends Activity {
                 if (jaccard < 0.8 && ratio < 0.88) continue;
                 score = Math.max(jaccard, ratio) * 80;
             }
-            // Region preference and penalty for demo/prototype.
+            // Preferência de região e penalidade para demo/protótipo.
             String lower = title.toLowerCase(Locale.ROOT);
             if (lower.contains("(usa")) score += 6;
             else if (lower.contains("(world")) score += 5;
@@ -4148,7 +4217,7 @@ public class MainActivity extends Activity {
         return 1.0 - (double) prev[m] / Math.max(n, m);
     }
 
-    // ------------------------------------------------------------ PC games (GameHub)
+    // ------------------------------------------------------------ jogos PC (GameHub)
 
     private static final String PKG_GAMEHUB = "com.xiaoji.egggame";
     private static final String PKG_GAMEHUB_ORG = "gamehub.org";
@@ -4157,7 +4226,7 @@ public class MainActivity extends Activity {
     private static final String GAME_DETAIL_ACTIVITY =
             "com.xj.landscape.launcher.ui.gamedetail.GameDetailActivity";
 
-    /** Installed GameHub variants, in preference order. */
+    /** Variantes do GameHub instaladas, na ordem de preferência. */
     private List<String> detectedPcLaunchers() {
         List<String> list = new ArrayList<String>();
         if (isInstalled(PKG_GAMEHUB_LITE)) list.add(Item.LAUNCHER_LITE);
@@ -4165,7 +4234,7 @@ public class MainActivity extends Activity {
         if (isInstalled(PKG_GAMEHUB) || isInstalled(PKG_GAMEHUB_ORG)) {
             list.add(Item.LAUNCHER_OFFICIAL);
         }
-        // Heuristic: another app that looks like GameHub/GameNative.
+        // Heurística: outro app com cara de GameHub/GameNative.
         if (list.isEmpty()) {
             try {
                 for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
@@ -4192,7 +4261,7 @@ public class MainActivity extends Activity {
         return gameHubOfficialPackage();
     }
 
-    /** Package of the official GameHub (or a variant that looks like it) installed. */
+    /** Pacote do GameHub oficial (ou variante com cara dele) instalado. */
     private String gameHubOfficialPackage() {
         if (isInstalled(PKG_GAMEHUB)) return PKG_GAMEHUB;
         if (isInstalled(PKG_GAMEHUB_ORG)) return PKG_GAMEHUB_ORG;
@@ -4228,22 +4297,22 @@ public class MainActivity extends Activity {
         return pcLauncherLabel(it.launcher);
     }
 
-    /** Launcher that opens this PC game; null if no GameHub is installed. */
+    /** Lançador que abre este jogo PC; null se nenhum GameHub instalado. */
     private String resolvePcLauncher(Item it) {
         List<String> detected = detectedPcLaunchers();
         if (it.launcher != null && !Item.LAUNCHER_AUTO.equals(it.launcher)) {
             if (Item.LAUNCHER_OPEN.equals(it.launcher)) {
-                // Old choice removed in v12: official if there is one.
+                // Escolha antiga removida na v12: oficial se houver.
                 if (detected.contains(Item.LAUNCHER_OFFICIAL)) {
                     return Item.LAUNCHER_OFFICIAL;
                 }
                 return detected.isEmpty() ? null : detected.get(0);
             }
             if (detected.contains(it.launcher)) return it.launcher;
-            // Chosen but not installed: falls back to automatic.
+            // Escolhido mas não instalado: cai para o automático.
         }
         if (detected.isEmpty()) return null;
-        // GameNative only opens Steam games; without an AppID, prefers another variant.
+        // GameNative só abre jogo Steam; sem AppID, prefere outra variante.
         if ((it.steamAppId == null || it.steamAppId.isEmpty())
                 && detected.get(0).equals(Item.LAUNCHER_GAMENATIVE)
                 && detected.size() > 1) {
@@ -4312,10 +4381,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Adding a GameHub game the simplest way: one field with the name
-     * and one button. Cover and AppID come on their own from Steam when
-     * possible; if not found, the game is added anyway. No ID, type or
-     * explanation on this path (advanced stays on long press).
+     * Adicionar jogo do GameHub do jeito mais simples: um campo com o
+     * nome e um botão. Capa e AppID vêm sozinhos da Steam quando dá;
+     * se não achar, o jogo entra mesmo assim. Nada de ID, tipo ou
+     * explicação neste caminho (avançado fica no toque longo).
      */
     private void showPcGameMenu() {
         LinearLayout box = dialogBox();
@@ -4350,8 +4419,8 @@ public class MainActivity extends Activity {
                     toast("\"" + existing.name + "\" já está no Hub.");
                     return;
                 }
-                // Added right away, with the name only. Cover and AppID come on
-                // their own from Steam in the background, without blocking adding.
+                // Entra na hora, só com o nome. Capa e AppID vêm sozinhos
+                // da Steam em segundo plano, sem travar o adicionar.
                 final Item added = addPcItem(typed, "", "");
                 enrichPcItemFromSteam(added, typed);
                 maybeShowGameHubAutoGuide();
@@ -4376,7 +4445,7 @@ public class MainActivity extends Activity {
         focusWithKeyboard(input);
     }
 
-    /** Searches for cover/AppID on Steam in the background and completes the item. */
+    /** Busca capa/AppID na Steam em segundo plano e completa o item. */
     private void enrichPcItemFromSteam(final Item it, final String typed) {
         if (it == null) return;
         new Thread(new Runnable() {
@@ -4399,7 +4468,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** PC game already in the library, by AppID or by normalized name. */
+    /** Jogo PC já na biblioteca, pelo AppID ou pelo nome normalizado. */
     private Item findPcItem(String name, String steamAppId) {
         String wanted = coverNormalize(name);
         for (Item it : items) {
@@ -4413,7 +4482,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** Steam result that best matches the typed name. */
+    /** Resultado da Steam que melhor casa com o nome digitado. */
     private SteamResult bestSteamResult(String typed, List<SteamResult> results) {
         if (results == null || results.isEmpty()) return null;
         String wanted = coverNormalize(typed);
@@ -4433,7 +4502,7 @@ public class MainActivity extends Activity {
                 best = r;
             }
         }
-        // With no decent match, do not invent one: added with the typed name only.
+        // Sem casamento decente, não inventa: entra só com o nome digitado.
         return bestScore >= 45 ? best : null;
     }
 
@@ -4442,7 +4511,7 @@ public class MainActivity extends Activity {
         String appId;
     }
 
-    /** Searches the Steam store (network; call off the main thread). */
+    /** Busca na loja Steam (rede; chamar fora da thread principal). */
     private List<SteamResult> fetchSteamResults(String term) {
         List<SteamResult> results = new ArrayList<SteamResult>();
         try {
@@ -4468,7 +4537,7 @@ public class MainActivity extends Activity {
         return results;
     }
 
-    /** Adds a PC game (without duplicating by AppID); downloads the Steam cover. */
+    /** Adiciona jogo PC (sem duplicar pelo AppID); baixa a capa Steam. */
     private Item addPcItem(String name, String steamAppId, String localGameId) {
         if (steamAppId != null && !steamAppId.isEmpty()) {
             for (Item it : items) {
@@ -4493,9 +4562,9 @@ public class MainActivity extends Activity {
         return it;
     }
 
-    /** Official Steam cover (vertical library, with fallbacks). */
+    /** Capa oficial da Steam (biblioteca vertical, com fallbacks). */
     private void downloadSteamCover(final Item it) {
-        if (it.coverOriginal) return; // user restored it: do not download on its own
+        if (it.coverOriginal) return; // usuário restaurou: não baixar sozinho
         if (it.steamAppId == null || it.steamAppId.isEmpty()) return;
         new Thread(new Runnable() {
             @Override
@@ -4537,8 +4606,8 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * PC game without an AppID (local/Epic): looks up the cover by name on
-     * Steam, without saving the AppID — how the game opens does not change.
+     * Jogo PC sem AppID (local/Epic): procura a capa pelo nome na Steam,
+     * sem gravar o AppID — o jeito de abrir o jogo não muda.
      */
     private String fetchPcCoverByName(Item it) {
         String gameKey = coverNormalize(it.name);
@@ -4552,16 +4621,16 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** Opens the PC game in the detected/chosen GameHub variant. */
+    /** Abre o jogo PC na variante do GameHub detectada/escolhida. */
     private void launchPcGame(final Item it) {
         String launcher = resolvePcLauncher(it);
         if (launcher == null) {
             toast("Nenhum GameHub instalado para abrir \"" + it.name + "\".");
             return;
         }
-        // v12: "just open GameHub" no longer exists as an option; a PC game
-        // opens via the home-screen shortcut (official) or directly (Lite/
-        // GameNative). Old items with that choice follow the normal route.
+        // v12: "só abrir o GameHub" não existe mais como opção; jogo de PC
+        // abre pelo atalho da tela inicial (oficial) ou direto (Lite/
+        // GameNative). Itens antigos com essa escolha seguem a rota normal.
         boolean onlyOpen = false;
         if (!onlyOpen && Item.LAUNCHER_LITE.equals(launcher)) {
             Intent intent = new Intent("gamehub.lite.LAUNCH_GAME");
@@ -4598,20 +4667,20 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         } else if (!onlyOpen && Item.LAUNCHER_OFFICIAL.equals(launcher)) {
-            // Main route via the home-screen shortcut. With automatic
-            // opening running, it arms the service and does NOT open
-            // GameHub: the service goes to the home screen, taps the
-            // shortcut GameHub created and, when the shortcut opens
-            // GameHub, continues until it taps Play (v11). It is always via
-            // the shortcut (v12): old items with the option off too.
-            // With no home-screen shortcut, the internal fallback opens inside
-            // GameHub.
-            // v17, console mode: M.A.R.K IS the home screen, so the
-            // GameHub shortcut is not on its grid — going to the home
-            // screen would land on its own grid (loop). In this mode
-            // the route is straight from inside GameHub: it arms the
-            // automation without a shortcut, opens GameHub and it looks
-            // for the game and taps Play in there, with an on-screen notice (nothing silent).
+            // Rota principal pelo atalho da tela inicial. Com a
+            // abertura automática rodando, arma o serviço e NÃO abre o
+            // GameHub: o serviço vai para a tela inicial, toca no
+            // atalho que o GameHub criou e, quando o atalho abrir o
+            // GameHub, continua até tocar em Jogar (v11). É sempre pelo
+            // atalho (v12): itens antigos com a opção desligada também.
+            // Sem atalho na tela inicial, a reserva interna abre dentro
+            // do GameHub.
+            // v17, modo console: o M.A.R.K É a tela inicial, então o
+            // atalho do GameHub não está na grade dele — ir para a
+            // tela inicial cairia na própria grade (loop). Nesse modo
+            // a rota é direto por dentro do GameHub: arma a automação
+            // sem atalho, abre o GameHub e ela procura o jogo e toca
+            // em Jogar lá dentro, com aviso na tela (nada silencioso).
             boolean consoleOn = isDefaultHomeApp();
             if (GameHubAutoService.isRunning()) {
                 it.homeShortcut = !consoleOn;
@@ -4630,8 +4699,8 @@ public class MainActivity extends Activity {
                     }
                 }
             } else if (isGameHubAutoConfigured()) {
-                // Turned on in settings, but the service is not
-                // running: honest guidance instead of pretending it will open.
+                // Ligada nas configurações, mas o serviço não está
+                // rodando: guia honesta em vez de fingir que vai abrir.
                 showGameHubAutoGuide(it);
             } else if (tryOfficialGameHub(it)) {
                 GameHubAutoService.armPortableConsole(this,
@@ -4652,9 +4721,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Tries to open directly in the official GameHub. Its game screen
-     * historically is not exported: SecurityException is expected and
-     * handled by the caller.
+     * Tenta abrir direto no GameHub oficial. A tela do jogo dele
+     * historicamente não é exportada: SecurityException é esperado e
+     * tratado por quem chama.
      */
     private boolean tryOfficialGameHub(Item it) {
         boolean hasSteam = it.steamAppId != null && !it.steamAppId.isEmpty();
@@ -4689,7 +4758,7 @@ public class MainActivity extends Activity {
                 startActivity(intent);
                 return true;
             } catch (Exception ignored) {
-                // SecurityException/ActivityNotFound: tries the next way.
+                // SecurityException/ActivityNotFound: tenta a próxima forma.
             }
         }
         return false;
@@ -4707,12 +4776,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Is M.A.R.K's accessibility service really running? */
+    /** Serviço de acessibilidade do M.A.R.K está rodando de verdade? */
     private boolean isGameHubAutoEnabled() {
         return GameHubAutoService.isRunning();
     }
 
-    /** Is it turned on in settings, even if the service did not respond? */
+    /** Está ligada nas configurações, mesmo se o serviço não respondeu? */
     private boolean isGameHubAutoConfigured() {
         if (GameHubAutoService.isRunning()) return true;
         try {
@@ -4738,7 +4807,7 @@ public class MainActivity extends Activity {
         return "desligada";
     }
 
-    /** When adding the first official GameHub game, offers to enable it. */
+    /** Ao adicionar o primeiro jogo do GameHub oficial, oferece ativar. */
     private void maybeShowGameHubAutoGuide() {
         if (isGameHubAutoEnabled()) return;
         if (!detectedPcLaunchers().contains(Item.LAUNCHER_OFFICIAL)) return;
@@ -4748,9 +4817,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Short enabling guide. With a pending game, it arms the opening or
-     * the teaching to continue on its own as soon as the service turns
-     * on. pendingTeach: 0 opening, 1 teach in GameHub, 2 teach shortcut.
+     * Guia curto de ativação. Com um jogo pendente, arma a abertura ou o
+     * ensino para continuar sozinho assim que o serviço ligar.
+     * pendingTeach: 0 abertura, 1 ensinar no GameHub, 2 ensinar atalho.
      */
     private void showGameHubAutoGuide(final Item pendingGame) {
         showGameHubAutoGuide(pendingGame, 0);
@@ -4833,7 +4902,7 @@ public class MainActivity extends Activity {
                                         pendingGame.name, pendingGame.steamAppId,
                                         gameHubOfficialPackage(), true);
                             } else {
-                                // Console mode: no shortcut route.
+                                // Modo console: sem rota do atalho.
                                 GameHubAutoService.arm(MainActivity.this,
                                         pendingGame.name, pendingGame.steamAppId,
                                         gameHubOfficialPackage(), true,
@@ -4862,14 +4931,14 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Teach shortcut: goes to the home screen and records the user's tap on
-     * the game shortcut (page turns/drawer are also recorded steps).
+     * Ensinar atalho: vai à tela inicial e grava o toque do usuário no
+     * atalho do jogo (virar página/gaveta também são passos gravados).
      */
     private void startTeachHomeShortcut(final Item it) {
         if (isDefaultHomeApp()) {
-            // Console mode: there is no GameHub shortcut on the M.A.R.K
-            // grid to teach. Offer teaching inside
-            // GameHub (or turning console mode off and teaching the shortcut).
+            // Modo console: não há atalho do GameHub na grade do
+            // M.A.R.K para ensinar. Oferecer o ensino dentro do
+            // GameHub (ou desligar o console e ensinar o atalho).
             new AlertDialog.Builder(this)
                     .setTitle(it.name)
                     .setView(dialogMessage("No modo console, o atalho do "
@@ -4903,12 +4972,12 @@ public class MainActivity extends Activity {
         expectExternalReturn = true;
         GameHubAutoService.armTeachHome(this, it.name, it.steamAppId,
                 gameHubOfficialPackage(), false);
-        // The service calls the home screen and shows the teach panel.
+        // O serviço chama a tela inicial e mostra o painel de ensino.
     }
 
     /**
-     * Teach opening in GameHub (fallback): opens GameHub and records the
-     * user's taps (game, then Play).
+     * Ensinar abertura no GameHub (reserva): abre o GameHub e grava os
+     * toques do usuário (jogo, depois Jogar).
      */
     private void startTeachGameHub(final Item it) {
         if (!isGameHubAutoEnabled()) {
@@ -4923,7 +4992,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** On returning to M.A.R.K: teach result / offer after a failure. */
+    /** Ao voltar ao M.A.R.K: resultado do ensinar / oferta após falha. */
     private void checkGameHubAutoResults() {
         if (isFinishing() || onPickerScreen || !hasWindowFocus()) return;
         String teach = GameHubAutoService.consumeTeachResult(this);
@@ -4968,7 +5037,7 @@ public class MainActivity extends Activity {
         builder.show();
     }
 
-    /** Local summary of the last automatic opening, with a Copy button. */
+    /** Resumo local da última abertura automática, com botão Copiar. */
     private void showGameHubDiagnostic() {
         final String text = GameHubAutoService.diagnosticText(this);
         new AlertDialog.Builder(this)
@@ -5007,7 +5076,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------ old shortcuts
+    // ------------------------------------------------------------ atalhos antigos
 
     private boolean isGameHubPackage(String pkg) {
         return PKG_GAMEHUB.equals(pkg) || PKG_GAMEHUB_ORG.equals(pkg)
@@ -5016,9 +5085,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Item imported in the v4 home-screen mode. That mode was removed in v5
-     * (it trapped the user, who could not uncheck it), so the shortcut no
-     * longer opens from here: warn clearly and offer the new path.
+     * Item importado no modo tela inicial da v4. Esse modo foi removido na
+     * v5 (travou o usuário, que não conseguia desmarcar), então o atalho
+     * não abre mais por aqui: avisar claro e oferecer o caminho novo.
      */
     private void launchHomeShortcut(final Item it) {
         new AlertDialog.Builder(this)
@@ -5084,7 +5153,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------ images
+    // ------------------------------------------------------------ imagens
 
     private void pickImage(int requestCode) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -5097,7 +5166,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Copies the chosen image to internal storage, downscaled. */
+    /** Copia a imagem escolhida para o armazenamento interno, reduzida. */
     private String copyImageInternal(Uri uri, String fileName, int maxSize) {
         InputStream in = null;
         try {
@@ -5137,15 +5206,15 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------ results
+    // ------------------------------------------------------------ resultados
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_HOME_ROLE
                 || requestCode == REQ_HOME_SETTINGS) {
-            // The role may take a moment to take effect: check right
-            // after and report the real state.
+            // O papel pode levar um instante para valer: conferir já
+            // em seguida e avisar o estado de verdade.
             mainHandler.postDelayed(new Runnable() {
                 @Override public void run() { onConsoleFlowReturned(); }
             }, 350L);
@@ -5162,7 +5231,7 @@ public class MainActivity extends Activity {
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (requestCode == REQ_BACKGROUND) {
-                // Cancelled the image: keeps the previous skin if there is no saved image.
+                // Cancelou a imagem: mantém a skin anterior se não há imagem salva.
                 String bgPath = prefs.getString("skin_image", "");
                 if (bgPath == null || bgPath.isEmpty()) {
                     prefs.edit().putString("skin", BackgroundView.SKIN_GRAPHITE).apply();

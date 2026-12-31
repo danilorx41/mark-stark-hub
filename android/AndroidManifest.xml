@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.danilo.starkgamehub"
-    android:versionCode="26"
-    android:versionName="26.0">
+    android:versionCode="27"
+    android:versionName="27.0">
 
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="34" />
 
-    <!-- Personal app, not on the store: see all installed apps so the
-         user can build the library (v1 missed apps/shortcuts). The list
-         is read only on the device; nothing leaves the phone. -->
+    <!-- App pessoal, fora da loja: enxergar todos os apps instalados para o
+         usuário montar a biblioteca (a v1 perdia apps/atalhos). A lista é
+         lida só no aparelho; nada sai do celular. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
-    <!-- Only to download covers from the internet (Libretro/Steam) and
-         search Steam for games, when the user taps those options. No ads. -->
+    <!-- Só para baixar capas da internet (Libretro/Steam) e buscar jogo
+         na Steam, quando o usuário toca nessas opções. Sem anúncios. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -40,18 +40,17 @@
         android:allowBackup="true"
         android:supportsRtl="true">
 
-        <!-- Free orientation (portrait and landscape). v17: optional
-             "Modo console (tela inicial)" (Console mode (home screen)).
-             The HOME+DEFAULT filter only makes M.A.R.K a candidate home
-             screen: installing/updating does NOT change anyone's home
-             screen — it only becomes the default if the user turns it
-             on in the ball and confirms on the system screen
-             (RoleManager). The same option in the ball turns it off,
-             opening the system screen to pick another app (in v4 the
-             user got trapped with no such exit; that is why it always
-             stays visible in the ball while the mode is on).
-             singleTask: the Home button brings this single task to the
-             front (onNewIntent HOME), without duplicating the grid. -->
+        <!-- Orientação livre (retrato e horizontal). v17: "Modo console
+             (tela inicial)" opcional. O filtro HOME+DEFAULT só torna o
+             M.A.R.K um candidato a tela inicial: instalar/atualizar NÃO
+             troca a tela inicial de ninguém — só vira padrão se o
+             usuário ligar na bolinha e confirmar na tela do sistema
+             (RoleManager). A mesma opção na bolinha desliga, abrindo a
+             tela do sistema para escolher outro app (na v4 o usuário
+             ficou preso sem essa saída; por isso ela fica sempre
+             visível na bolinha quando o modo está ligado).
+             singleTask: botão Início traz esta única tarefa para a
+             frente (onNewIntent HOME), sem duplicar a grade. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -67,12 +66,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Automatic GameHub launch: accessibility service that, only when
-             the user taps a GameHub game in M.A.R.K, goes to the home
-             screen, taps the shortcut GameHub created for the game and
-             continues inside GameHub until it taps Play to start.
-             Not a regular permission: the user enables it in Android's
-             accessibility settings. -->
+        <!-- Abertura automática do GameHub: serviço de acessibilidade que,
+             só quando o usuário toca num jogo do GameHub no M.A.R.K, vai à
+             tela inicial, toca no atalho que o GameHub criou para o jogo
+             e continua no GameHub até tocar em Jogar para iniciar.
+             Não é permissão comum: o usuário liga nas configurações de
+             acessibilidade do Android. -->
         <service
             android:name=".GameHubAutoService"
             android:exported="true"

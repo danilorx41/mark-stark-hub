@@ -12,7 +12,7 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 26) — 20 systems
+## Android (Mark 27) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -61,7 +61,14 @@ Notes:
   chance on a mid-range phone.
 - **GBA Emulator: Retro Gameboy** (Metaverse Labs) is a free option
   for GBA, GBC and GB, with ads and in-app purchases; M.A.R.K
-  recommends it in the install hint for those systems (since Mark 26).
+  recommends it in the install hint for those systems (since
+  Mark 26). It ignores the ROM intent and opens on its home
+  screen, so since Mark 27 M.A.R.K's accessibility automation
+  finds the game already imported in its library by name, taps it
+  and taps Play/Resume/Continue if shown — never ads, purchases or
+  subscription offers. The game must be imported in that emulator
+  first (open it once and scan/import the ROM folder); if it is
+  not, M.A.R.K says so instead of pretending it launched.
 - **32X** has no dedicated Android emulator in the catalog; the route
   is RetroArch with the PicoDrive core.
 - If the RetroArch core for a system is not downloaded yet, M.A.R.K

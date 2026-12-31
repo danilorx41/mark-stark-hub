@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 26 (versionCode 26)
+- Package: `com.danilo.starkgamehub` · Mark 27 (versionCode 27)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -150,3 +150,19 @@ export MARK_KS_PASS='your-password'
 - `src/com/danilo/starkgamehub/BackgroundView.java` — background skins
 - `src/com/danilo/starkgamehub/Item.java` — library item
 - `res/` — splash screen artwork, arc reactor icon, service configuration
+
+
+## Mark 27 — Retro Gameboy enters the game
+
+GBA Emulator: Retro Gameboy (free, with ads) ignores the ROM
+intent and opens on its home screen (reported on Mark 26). Since
+Mark 27, opening a GBA/GBC/GB ROM in it arms M.A.R.K's
+accessibility automation: it looks for the game already imported
+in that emulator's library by game/file name (region and extension
+stripped), taps it, and taps Play/Resume/Continue if one appears.
+It uses the library tab, the emulator's own search and scrolling
+when the game is not visible, and never taps ads, purchases or
+subscription offers. If the game is not imported yet, M.A.R.K says
+so and asks you to open the emulator once and scan/import the ROM
+folder (Scan Games). The steps are recorded in the copyable launch
+diagnostic.
