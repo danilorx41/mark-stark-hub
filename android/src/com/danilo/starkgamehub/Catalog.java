@@ -286,8 +286,7 @@ class Catalog {
 
         list.add(new SysDef("GBA", "GBA", "Game Boy Advance",
                 "Nintendo - Game Boy Advance", "mgba_libretro_android.so",
-                "Instale o My Boy! ou o Pizza Boy GBA (ou o RetroArch "
-                        + "com o core mGBA)",
+                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My Boy! ou o Pizza Boy GBA (ou o RetroArch com o core mGBA)",
                 s("gba", "agb"),
                 s("gba", "gameboyadvance"),
                 new EmuDef[]{
@@ -301,18 +300,22 @@ class Catalog {
                                 MODE_VIEW, 13),
                         new EmuDef("com.explusalpha.GbaEmu", "GBA.emu",
                                 MODE_EXPLUS, 14, ACT_EXPLUS),
+                        new EmuDef("gba.game.emulator.metaverse",
+                                "GBA Emulator: Retro Gameboy (gratuito)",
+                                MODE_VIEW, 15),
                 },
                 new Heuristic[]{
                         new Heuristic("pizzaboygba", MODE_VIEW),
                         new Heuristic("gba.emu", MODE_EXPLUS, ACT_EXPLUS),
                         new Heuristic("myboy", MODE_VIEW),
                         new Heuristic("my boy", MODE_VIEW),
+                        new Heuristic("retro gameboy", MODE_VIEW),
+                        new Heuristic("gba.game.emulator", MODE_VIEW),
                 }));
 
         list.add(new SysDef("GBC", "GBC", "Game Boy Color",
                 "Nintendo - Game Boy Color", "gambatte_libretro_android.so",
-                "Instale o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch "
-                        + "com o core Gambatte)",
+                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
                 s("gbc", "cgb"),
                 s("gbc", "gameboycolor"),
                 new EmuDef[]{
@@ -324,17 +327,21 @@ class Catalog {
                                 MODE_VIEW, 12),
                         new EmuDef("com.explusalpha.GbcEmu", "GBC.emu",
                                 MODE_EXPLUS, 13, ACT_EXPLUS),
+                        new EmuDef("gba.game.emulator.metaverse",
+                                "GBA Emulator: Retro Gameboy (gratuito)",
+                                MODE_VIEW, 14),
                 },
                 new Heuristic[]{
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
+                        new Heuristic("retro gameboy", MODE_VIEW),
+                        new Heuristic("gba.game.emulator", MODE_VIEW),
                 }));
 
         list.add(new SysDef("GB", "GB", "Game Boy",
                 "Nintendo - Game Boy", "gambatte_libretro_android.so",
-                "Instale o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch "
-                        + "com o core Gambatte)",
+                "Instale o GBA Emulator: Retro Gameboy (gratuito, com anúncios), o My OldBoy! ou o Pizza Boy GBC (ou o RetroArch com o core Gambatte)",
                 s("gb", "dmg"),
                 s("gb", "gameboy"),
                 new EmuDef[]{
@@ -346,11 +353,16 @@ class Catalog {
                                 MODE_VIEW, 12),
                         new EmuDef("com.explusalpha.GbcEmu", "GBC.emu",
                                 MODE_EXPLUS, 13, ACT_EXPLUS),
+                        new EmuDef("gba.game.emulator.metaverse",
+                                "GBA Emulator: Retro Gameboy (gratuito)",
+                                MODE_VIEW, 14),
                 },
                 new Heuristic[]{
                         new Heuristic("myoldboy", MODE_VIEW),
                         new Heuristic("oldboy", MODE_VIEW),
                         new Heuristic("gbc.emu", MODE_EXPLUS, ACT_EXPLUS),
+                        new Heuristic("retro gameboy", MODE_VIEW),
+                        new Heuristic("gba.game.emulator", MODE_VIEW),
                 }));
 
         list.add(new SysDef("SNES", "SNES", "Super Nintendo (SNES)",

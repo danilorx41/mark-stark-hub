@@ -12,7 +12,7 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 25) — 20 systems
+## Android (Mark 26) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -32,9 +32,9 @@ not a guarantee that every fork works.
 | PS1 | DuckStation, ePSXe | `duckstation`, `epsxe`, `fpse` (FPse) | PCSX ReARMed (`pcsx_rearmed`) |
 | Nintendo 3DS | Azahar, Lime3DS, Citra, Citra MMJ, Mandarine | `azahar`, `citra`, `lime3ds`, `mandarine`, `borked3ds`, `panda3ds` | Citra (`citra`) |
 | Nintendo DS | melonDS, DraStic | `melonds`, `drastic` | melonDS DS (`melondsds`) |
-| Game Boy Advance | My Boy!, My Boy! Free, Pizza Boy GBA Pro, Pizza Boy GBA, GBA.emu | `pizzaboygba`, `gba.emu`, `myboy`, `my boy` | mGBA (`mgba`) |
-| Game Boy Color | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu | `myoldboy`, `oldboy`, `gbc.emu` | Gambatte (`gambatte`) |
-| Game Boy | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu | `myoldboy`, `oldboy`, `gbc.emu` | Gambatte (`gambatte`) |
+| Game Boy Advance | My Boy!, My Boy! Free, Pizza Boy GBA Pro, Pizza Boy GBA, GBA.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `pizzaboygba`, `gba.emu`, `myboy`, `my boy`, `retro gameboy`, `gba.game.emulator` | mGBA (`mgba`) |
+| Game Boy Color | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
+| Game Boy | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu, GBA Emulator: Retro Gameboy (free, with ads/in-app purchases) | `myoldboy`, `oldboy`, `gbc.emu`, `retro gameboy`, `gba.game.emulator` | Gambatte (`gambatte`) |
 | SNES | Snes9x EX+ | `snes9x` | Snes9x (`snes9x`) |
 | NES | NES.emu | `nes.emu`, `nesemu` | FCEUmm (`fceumm`) |
 | Nintendo 64 | M64Plus FZ, Mupen64Plus AE | `mupen64`, `m64plus` | Mupen64Plus-Next (`mupen64plus_next`) |
@@ -59,6 +59,9 @@ Notes:
 - **Nintendo Switch** is heavy on a phone: Eden and its relatives need
   keys/firmware from your own Switch, and only light games have a
   chance on a mid-range phone.
+- **GBA Emulator: Retro Gameboy** (Metaverse Labs) is a free option
+  for GBA, GBC and GB, with ads and in-app purchases; M.A.R.K
+  recommends it in the install hint for those systems (since Mark 26).
 - **32X** has no dedicated Android emulator in the catalog; the route
   is RetroArch with the PicoDrive core.
 - If the RetroArch core for a system is not downloaded yet, M.A.R.K
