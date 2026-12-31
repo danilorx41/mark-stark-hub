@@ -676,7 +676,7 @@ public class GameHubAutoService extends AccessibilityService {
         }
         if (name.equals(retroName) && pkg.equals(retroPkg)
                 && until == retroUntil) {
-            scheduleRetroPoll(200L);
+            scheduleRetroPoll(0L);
             return;
         }
         retroName = name;
@@ -722,7 +722,9 @@ public class GameHubAutoService extends AccessibilityService {
                 + " · pacote: " + retroPkg);
         retroDiag("Automação armada: procurar o jogo na biblioteca "
                 + "do emulador e tocar nele.");
-        scheduleRetroPoll(250L);
+        // Mark 31: poll imediato; o evento de janela do emulador
+        // também reagenda para agora, sem esperar o próximo ciclo.
+        scheduleRetroPoll(0L);
     }
 
     private void scheduleRetroPoll(long delayMs) {
@@ -766,6 +768,17 @@ public class GameHubAutoService extends AccessibilityService {
         String name = retroName;
         String pkg = retroPkg;
         if (success) markEmulatorGameEntered(pkg, name);
+        long totalMs = System.currentTimeMillis() - retroArmedAt;
+        retroDiag("Tempos: emulador na frente em "
+                + (retroEmulatorSeenAt > 0L
+                        ? (retroEmulatorSeenAt - retroArmedAt)
+                                + "ms"
+                        : "não visto")
+                + ", toque no jogo em "
+                + (retroGameTappedAt > 0L
+                        ? (retroGameTappedAt - retroArmedAt) + "ms"
+                        : "sem toque")
+                + ", total " + totalMs + "ms.");
         retroDiag(success
                 ? "Resultado: tocou no jogo dentro do emulador"
                         + (retroGameTaps > 0
@@ -860,7 +873,10 @@ public class GameHubAutoService extends AccessibilityService {
                             "o emulador não veio para a frente");
                     return;
                 }
-                scheduleRetroPoll(300L);
+                // Mark 31: enquanto o emulador abre, conferir em
+                // ciclos curtos; depois relaxar para não gastar CPU.
+                scheduleRetroPoll(now - retroArmedAt < 3000L
+                        ? 60L : 200L);
                 return;
             }
             retroLeftAt = 0L;
@@ -914,8 +930,9 @@ public class GameHubAutoService extends AccessibilityService {
         }
         NodeMatch game = findRetroGame(nodes);
         if (game != null) {
-            if (now - retroLastActionAt < 500L) {
-                scheduleRetroPoll(250L);
+            if (retroGameTaps > 0
+                    && now - retroLastActionAt < 350L) {
+                scheduleRetroPoll(80L);
                 return;
             }
             retroLastActionAt = now;
@@ -926,10 +943,10 @@ public class GameHubAutoService extends AccessibilityService {
                 retroStage = 1;
                 retroGameTappedAt = now;
                 retroGameTaps++;
-                scheduleRetroPoll(700L);
+                scheduleRetroPoll(120L);
             } else {
                 retroDiag("O toque no jogo não foi aceito.");
-                scheduleRetroPoll(500L);
+                scheduleRetroPoll(200L);
             }
             return;
         }
@@ -940,8 +957,8 @@ public class GameHubAutoService extends AccessibilityService {
         }
         // Jogo não visível: aba da biblioteca, busca dele, rolagem —
         // nessa ordem, um passo por vez, sem inventar UI.
-        if (now - retroLastActionAt < 900L) {
-            scheduleRetroPoll(300L);
+        if (now - retroLastActionAt < 350L) {
+            scheduleRetroPoll(80L);
             return;
         }
         if (!retroTabTried) {
@@ -952,7 +969,7 @@ public class GameHubAutoService extends AccessibilityService {
                 retroDiag("Jogo não visível; abrindo a aba \""
                         + tab.label + "\" dele.");
                 tap(tab.node);
-                scheduleRetroPoll(800L);
+                scheduleRetroPoll(150L);
                 return;
             }
             retroTabTried = true;
@@ -963,7 +980,7 @@ public class GameHubAutoService extends AccessibilityService {
             retroLastActionAt = now;
             retroDiag("Rolando a lista dele (" + retroScrolls
                     + ") procurando o jogo.");
-            scheduleRetroPoll(800L);
+            scheduleRetroPoll(250L);
             return;
         }
         // Sem jogo, sem rolagem: se a tela pede escanear, o jogo
@@ -981,14 +998,14 @@ public class GameHubAutoService extends AccessibilityService {
                             + "(pode não estar importado)");
             return;
         }
-        scheduleRetroPoll(500L);
+        scheduleRetroPoll(200L);
     }
 
     /** Etapa 1: depois do toque no jogo, Jogar/Continuar se houver. */
     private void stepRetroAfterGameTap(
             List<AccessibilityNodeInfo> nodes, long now) {
         NodeMatch play = findRetroPlay(nodes);
-        if (play != null && now - retroLastActionAt >= 500L) {
+        if (play != null && now - retroLastActionAt >= 120L) {
             retroLastActionAt = now;
             retroDiag("Achou \"" + play.label + "\"; tocando.");
             if (tap(play.node)) {
@@ -999,22 +1016,22 @@ public class GameHubAutoService extends AccessibilityService {
                             finishRetroGameboy(true, "");
                         }
                     }
-                }, 1800L);
-                scheduleRetroPoll(2000L);
+                }, 500L);
+                scheduleRetroPoll(600L);
                 return;
             }
         }
         boolean gameStillListed = findRetroGame(nodes) != null;
         long sinceTap = now - retroGameTappedAt;
-        if (!gameStillListed && sinceTap > 1800L) {
+        if (!gameStillListed && sinceTap > 600L) {
             retroDiag("A lista saiu da tela depois do toque; "
                     + "jogo abrindo.");
             finishRetroGameboy(true, "");
             return;
         }
-        if (gameStillListed && sinceTap > 2500L
+        if (gameStillListed && sinceTap > 1200L
                 && retroGameTaps < 2
-                && now - retroLastActionAt >= 900L) {
+                && now - retroLastActionAt >= 500L) {
             NodeMatch game = findRetroGame(nodes);
             if (game != null) {
                 retroLastActionAt = now;
@@ -1024,7 +1041,7 @@ public class GameHubAutoService extends AccessibilityService {
                         + "de novo no cartão (\"" + game.label
                         + "\", casamento " + game.score + ").");
                 tapRetroGame(game);
-                scheduleRetroPoll(900L);
+                scheduleRetroPoll(200L);
                 return;
             }
         }
@@ -1034,7 +1051,7 @@ public class GameHubAutoService extends AccessibilityService {
                             + "dele (anúncio ou tela dele na frente?)");
             return;
         }
-        scheduleRetroPoll(400L);
+        scheduleRetroPoll(100L);
     }
 
     private NodeMatch findRetroGame(
@@ -1340,7 +1357,7 @@ public class GameHubAutoService extends AccessibilityService {
                 retroLastActionAt = now;
                 retroDiag("Busca dele sem resultado; limpando o "
                         + "campo e voltando à lista completa.");
-                scheduleRetroPoll(900L);
+                scheduleRetroPoll(250L);
                 return true;
             }
             String wanted = queries[Math.min(
@@ -1350,8 +1367,8 @@ public class GameHubAutoService extends AccessibilityService {
                 // deu "No games found" ou demorou sem o jogo
                 // aparecer, passar para a próxima consulta.
                 if (!noGames
-                        && now - retroSearchQueryAt < 1800L) {
-                    scheduleRetroPoll(400L);
+                        && now - retroSearchQueryAt < 900L) {
+                    scheduleRetroPoll(120L);
                     return true;
                 }
                 retroDiag("Busca \"" + wanted + "\" não achou o "
@@ -1363,7 +1380,7 @@ public class GameHubAutoService extends AccessibilityService {
                     wanted = queries[retroSearchQueryIndex];
                 } else {
                     retroSearchExhausted = true;
-                    scheduleRetroPoll(300L);
+                    scheduleRetroPoll(80L);
                     return true;
                 }
             }
@@ -1377,7 +1394,7 @@ public class GameHubAutoService extends AccessibilityService {
             retroLastActionAt = now;
             retroDiag("Busca dele: escreveu \"" + wanted + "\""
                     + (ok ? "." : " (o campo recusou o texto)."));
-            scheduleRetroPoll(900L);
+            scheduleRetroPoll(200L);
             return true;
         }
         if (retroSearchTried || retroSearchExhausted) return false;
@@ -1412,7 +1429,7 @@ public class GameHubAutoService extends AccessibilityService {
                 retroLastActionAt = now;
                 retroDiag("Abrindo a busca da biblioteca dele.");
                 tap(node);
-                scheduleRetroPoll(900L);
+                scheduleRetroPoll(200L);
                 return true;
             }
         }
@@ -1796,7 +1813,9 @@ public class GameHubAutoService extends AccessibilityService {
             observePortableForeground(fg, fgInfo[1]);
         }
         // Sessão armada: conferir rápido, inclusive no launcher.
-        schedulePortablePoll(portableArmed ? 350L : 700L);
+        // Mark 31: rede de segurança curta; o caminho normal é o
+        // evento de janela, que já chama observe na hora.
+        schedulePortablePoll(portableArmed ? 120L : 500L);
     }
 
     /**
@@ -1971,7 +1990,9 @@ public class GameHubAutoService extends AccessibilityService {
                             + "); voltando para a grade do "
                             + "M.A.R.K.");
                 }
-                if (now - portableEmulatorLibrarySince >= 600L
+                // Mark 31: duas conferências seguidas (~120ms de
+                // poll) bastam; 600ms era espera sentida na saída.
+                if (now - portableEmulatorLibrarySince >= 180L
                         && portableReturnAttempts
                                 < PortableConsolePolicy
                                         .MAX_RETURN_ATTEMPTS
@@ -1997,7 +2018,7 @@ public class GameHubAutoService extends AccessibilityService {
                             + ", rota " + routeName(route)
                             + "); o emulador continua aberto.");
                     executeReturnRoute(route);
-                    schedulePortablePoll(250L);
+                    schedulePortablePoll(100L);
                 }
                 return;
             } else {
@@ -2758,8 +2779,8 @@ public class GameHubAutoService extends AccessibilityService {
                 // (tempestade de eventos não pode famintar o poll).
                 if (portableArmed && !returnSessionPkg.isEmpty()
                         && portablePollAt
-                                - System.currentTimeMillis() > 250L) {
-                    schedulePortablePoll(120L);
+                                - System.currentTimeMillis() > 80L) {
+                    schedulePortablePoll(0L);
                 }
             }
             CharSequence seen = event.getPackageName();
@@ -2784,7 +2805,9 @@ public class GameHubAutoService extends AccessibilityService {
         if (!retroName.isEmpty()
                 && event.getPackageName() != null
                 && retroPkg.equals(event.getPackageName().toString())) {
-            scheduleRetroPoll(150L);
+            // Mark 31: evento do emulador = conferir já, tocar
+            // assim que o cartão existir na tela.
+            scheduleRetroPoll(0L);
         }
         loadPending();
         if (pendingName.isEmpty()) return;

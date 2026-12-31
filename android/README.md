@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 30 (versionCode 30)
+- Package: `com.danilo.starkgamehub` · Mark 31 (versionCode 31)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -166,6 +166,22 @@ subscription offers. If the game is not imported yet, M.A.R.K says
 so and asks you to open the emulator once and scan/import the ROM
 folder (Scan Games). The steps are recorded in the copyable launch
 diagnostic.
+
+## Mark 31 — near-instant emulator entry and return
+
+Mark 30 was confirmed working on the phone; Mark 31 makes it fast.
+The emulator automation now polls immediately when armed and again
+the moment the emulator's window event arrives, checks every ~60 ms
+while the emulator is opening, and taps the game card as soon as it
+appears — no fixed waits on the happy path, and no search when the
+game is already visible. After the tap it confirms entry in ~100 ms
+cycles and retries a still-listed game after ~1.2 s instead of
+~2.5 s. Leaving the game back to the emulator library returns to
+the grid after ~180 ms of stability (two quick checks) instead of
+600 ms, and the return routes retry sooner. The copyable launch
+diagnostic now ends with the measured times (emulator foreground,
+game tap, total). The one wait M.A.R.K cannot remove is the
+emulator's own startup time.
 
 ## Mark 30 — aGBA search and return fixed
 

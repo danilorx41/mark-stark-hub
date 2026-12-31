@@ -1,45 +1,44 @@
 package com.danilo.starkgamehub;
 
 /**
- * Pure rule for the automatic console mode (Mark 25), the user's
- * own design: no white return ball and no tap from him — entering
- * a game opened from M.A.R.K switches to console mode; leaving
- * the game and returning to the grid restores normal mode (Home
- * on the grid goes to the Android home screen). One session per
- * game launch.
+ * Regra pura do modo console automático (Mark 25), desenho do
+ * usuário: sem bolinha branca e sem toque dele — entrou num jogo
+ * aberto pelo M.A.R.K, muda para o modo console; saiu do jogo e
+ * voltou à grade, volta ao modo normal (Início na grade vai para
+ * a tela inicial do Android). Uma sessão por abertura de jogo.
  *
- * The real foreground package does not need to equal the package
- * requested when arming (splash/fork/emulator). The return uses
- * spaced routes against silent background-launch blocking. If
- * they all fail, a short cooldown and, if the launcher is still
- * in front, the session ends — no ghost interception. Recents/
- * another app do not disarm before returning to the grid.
+ * O pacote real em primeiro plano não precisa ser igual ao pacote
+ * pedido ao armar (splash/fork/emulador). O retorno usa rotas
+ * espaçadas contra bloqueio silencioso de abertura em segundo
+ * plano. Se todas falharem, respiro curto e, continuando no
+ * launcher, a sessão encerra — nada de interceptação fantasma.
+ * Recentes/outro app não desarmam antes da volta à grade.
  *
- * Honest limit: this does not swap the default launcher; it is
- * the accessibility service noticing the arrival at the launcher
- * during the session and bringing M.A.R.K forward.
+ * Limite honesto: isto não troca o launcher padrão; é a
+ * acessibilidade percebendo a chegada ao launcher durante a
+ * sessão e trazendo o M.A.R.K para a frente.
  */
 final class PortableConsolePolicy {
 
     private PortableConsolePolicy() {
     }
 
-    /** Minimum window since arming: launch transitions do not count. */
+    /** Janela mínima desde armar: transições da abertura não contam. */
     static final long MIN_SESSION_AGE_MS = 1200L;
-    /** A forgotten session expires: no pulling M.A.R.K days later. */
+    /** Sessão esquecida expira: nada de puxar o M.A.R.K dias depois. */
     static final long SESSION_EXPIRY_MS = 6L * 60L * 60L * 1000L;
-    /** Return routes tried per launcher arrival. */
+    /** Rotas de retorno tentadas por chegada ao launcher. */
     static final int MAX_RETURN_ATTEMPTS = 6;
-    /** Total cap for the return sequence, from the 1st attempt. */
+    /** Teto total da sequência de retorno, desde a 1ª tentativa. */
     static final long RETURN_WINDOW_MS = 10000L;
     /**
-     * Short cooldown after giving up on an arrival: if the
-     * launcher is still in front after it, the session ends.
+     * Respiro curto depois de desistir de uma chegada: se o
+     * launcher continuar na frente depois dele, a sessão encerra.
      */
     static final long RETURN_COOLDOWN_MS = 5000L;
 
-    // Return routes, in order. The service logs each one in the
-    // diagnostic with the observed result.
+    // Rotas de retorno, em ordem. O serviço registra cada uma no
+    // diagnóstico com o resultado observado.
     static final int ROUTE_OVERLAY_DIRECT = 1;
     static final int ROUTE_PENDING_INTENT = 2;
     static final int ROUTE_OVERLAY_REORDER = 3;
@@ -52,9 +51,9 @@ final class PortableConsolePolicy {
     }
 
     /**
-     * Does this foreground count as "entered the game"? It does not
-     * need to be the armed package: it only must not be M.A.R.K
-     * itself, the launcher, recents or the system UI.
+     * Este primeiro plano conta como "entrou no jogo"? Não precisa
+     * ser o pacote armado: basta não ser o próprio M.A.R.K, o
+     * launcher, os recentes nem a interface do sistema.
      */
     static boolean isGameForegroundCandidate(
             String foregroundPackage, String ownPackage,
@@ -69,7 +68,7 @@ final class PortableConsolePolicy {
         return !foregroundIsLauncher && !foregroundIsRecents;
     }
 
-    /** Route for attempt n (1-based), clamped to the last route. */
+    /** Rota da tentativa n (1-based), limitada à última rota. */
     static int routeForAttempt(int attempt) {
         if (attempt < 1) return ROUTE_OVERLAY_DIRECT;
         if (attempt > MAX_RETURN_ATTEMPTS) {
@@ -78,19 +77,20 @@ final class PortableConsolePolicy {
         return attempt;
     }
 
-    /** Minimum wait between attempts, per route already tried. */
+    /** Espera mínima entre tentativas (Mark 31: rotas mais
+     *  espaçadas só o bastante para assumir a frente). */
     static long retryDelayMs(int attemptsDone) {
         switch (attemptsDone) {
-            case 1: return 800L;
-            case 2: return 900L;
-            case 3: return 1100L;
-            case 4: return 1600L;
-            case 5: return 1400L;
-            default: return 1200L;
+            case 1: return 350L;
+            case 2: return 450L;
+            case 3: return 600L;
+            case 4: return 900L;
+            case 5: return 800L;
+            default: return 700L;
         }
     }
 
-    /** Give up on this arrival: routes tried and window elapsed. */
+    /** Desistir desta chegada: rotas tentadas e janela vencida. */
     static boolean shouldGiveUpArrival(boolean foregroundIsLauncher,
                                        boolean foregroundIsRecents,
                                        int returnAttempts,
@@ -101,21 +101,20 @@ final class PortableConsolePolicy {
                 && now - firstAttemptAt >= RETURN_WINDOW_MS;
     }
 
-    /** Established only after the game is seen in the foreground. */
+    /** Estabelecida só depois de o jogo ser visto em primeiro plano. */
     static boolean isSessionEstablished(boolean sawGameForeground) {
         return sawGameForeground;
     }
 
     /**
-     * Should this launcher arrival be intercepted to bring
-     * M.A.R.K forward? Only during the game session: already on
-     * the grid, with no session, Home is the normal Android one
-     * and nothing intercepts. Recents/another app neither pull
-     * back nor disarm before the return.
-     * ownIsDefaultHome does NOT block: if the real launcher is in
-     * front, it wins, not the resolver.
-     * cooldownUntil: cooldown after giving up on an arrival;
-     * during it, no new try on the same launcher stay.
+     * Deve interceptar esta chegada ao launcher e trazer o
+     * M.A.R.K? Só durante a sessão do jogo: já na grade, sem
+     * sessão, o Home é o normal do Android e nada intercepta.
+     * Recentes/outro app não puxam nem desarmam antes da volta.
+     * ownIsDefaultHome NÃO bloqueia: se o launcher real está na
+     * frente, ele manda, não o resolver.
+     * cooldownUntil: respiro após desistir de uma chegada; durante
+     * ele não tenta de novo na mesma permanência no launcher.
      */
     static boolean shouldReturnToHub(
             boolean enabled, boolean armed, boolean sessionEstablished,
@@ -146,9 +145,9 @@ final class PortableConsolePolicy {
     }
 
     /**
-     * Reaching the grid after the game ends the session and
-     * restores normal mode. The initial grid, before the game is
-     * seen, does not end it (it is the launch starting point).
+     * Chegar à grade depois do jogo encerra a sessão e restaura o
+     * modo normal. A grade inicial, antes de o jogo ser visto, não
+     * encerra (é o ponto de partida da abertura).
      */
     static boolean shouldDisarmOnOwnForeground(
             boolean armed, boolean sawGameForeground,
