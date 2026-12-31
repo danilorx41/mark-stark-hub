@@ -127,6 +127,10 @@ import java.util.concurrent.Executors;
  * durante a sessão —, opção no menu ou desligar o liga/desliga).
  * Desistir de uma chegada ao launcher também não desarma mais: só
  * entra um respiro e a sessão continua para o próximo Home.
+ * Mark 30: busca do aGBA corrigida (consultas em sequência,
+ * "emerald4" vira "emerald", limpa e volta à lista se não achar)
+ * e sair do jogo para a biblioteca do emulador volta à grade do
+ * M.A.R.K, igual sair para a tela inicial.
  * Mark 29: correção da automação do aGBA (relato com print em
  * 2026-12-31: parava na biblioteca). O poll do modo console
  * removia os callbacks do poll do emulador a cada ciclo, então a
@@ -190,6 +194,12 @@ public class GameHubAutoService extends AccessibilityService {
             "portable_console_saw_game_at";
     private static final String KEY_PORTABLE_ACTUAL_PKG =
             "portable_console_actual_pkg";
+    // Mark 30: jogo de emulador já entrou; voltar dele para a
+    // biblioteca do mesmo emulador retorna à grade do M.A.R.K.
+    private static final String KEY_PORTABLE_EMU_PKG =
+            "portable_console_emulator_pkg";
+    private static final String KEY_PORTABLE_EMU_GAME_AT =
+            "portable_console_emulator_game_at";
     // Mark 27: abertura no GBA Emulator: Retro Gameboy.
     private static final String KEY_RETRO_NAME = "retro_gameboy_name";
     private static final String KEY_RETRO_FILE = "retro_gameboy_file";
@@ -359,6 +369,11 @@ public class GameHubAutoService extends AccessibilityService {
     private long portableReturnCooldownUntil = 0L;
     private boolean portableArrivalFailed = false;
     private long portablePollAt = 0L;
+    private String portableEmulatorPkg = "";
+    private long portableEmulatorGameAt = 0L;
+    private long portableEmulatorLibrarySince = 0L;
+    private long portableEmulatorCheckAt = 0L;
+    private boolean portableEmulatorLibrarySeen = false;
     // Janela mínima invisível durante o retorno (isenção BAL).
     private View returnOverlayView = null;
     private boolean returnOverlayShown = false;
@@ -523,6 +538,11 @@ public class GameHubAutoService extends AccessibilityService {
     private boolean retroTabTried = false;
     private boolean retroSearchTried = false;
     private boolean retroSearchTextSet = false;
+    private int retroSearchQueryIndex = 0;
+    private String retroSearchQuery = "";
+    private long retroSearchQueryAt = 0L;
+    private boolean retroSearchExhausted = false;
+    private boolean retroSearchCleared = false;
     private boolean retroScanSeen = false;
     private String retroLastForeground = "";
     private long retroPollAt = 0L;
@@ -680,6 +700,11 @@ public class GameHubAutoService extends AccessibilityService {
         retroTabTried = false;
         retroSearchTried = false;
         retroSearchTextSet = false;
+        retroSearchQueryIndex = 0;
+        retroSearchQuery = "";
+        retroSearchQueryAt = 0L;
+        retroSearchExhausted = false;
+        retroSearchCleared = false;
         retroScanSeen = false;
         retroLastForeground = "";
         retroLeftAt = 0L;
@@ -739,6 +764,8 @@ public class GameHubAutoService extends AccessibilityService {
     private void finishRetroGameboy(boolean success, String reason) {
         if (retroName.isEmpty()) return;
         String name = retroName;
+        String pkg = retroPkg;
+        if (success) markEmulatorGameEntered(pkg, name);
         retroDiag(success
                 ? "Resultado: tocou no jogo dentro do emulador"
                         + (retroGameTaps > 0
@@ -930,9 +957,7 @@ public class GameHubAutoService extends AccessibilityService {
             }
             retroTabTried = true;
         }
-        if (!retroSearchTextSet) {
-            if (tryRetroSearch(nodes, now)) return;
-        }
+        if (tryRetroSearch(nodes, now)) return;
         if (retroScrolls < 4 && scroll(root, nodes, false)) {
             retroScrolls++;
             retroLastActionAt = now;
@@ -1249,12 +1274,29 @@ public class GameHubAutoService extends AccessibilityService {
 
     /**
      * Busca da biblioteca dele, se existir um campo/botão claro de
-     * buscar jogo. Põe o nome limpo do jogo e volta a procurar.
-     * Retorna true se fez um passo (quem chama agenda o próximo).
+     * buscar jogo. Só é chamada quando o jogo NÃO está visível na
+     * lista. Consultas em sequência (Mark 30): "emerald4" vira
+     * "emerald"; se uma consulta der "No games found", tenta a
+     * próxima e, acabando, limpa o campo e volta à lista completa
+     * em vez de deixar a tela vazia. Retorna true se fez um passo
+     * (quem chama agenda o próximo).
      */
     private boolean tryRetroSearch(
             List<AccessibilityNodeInfo> nodes, long now) {
-        // Campo editável de busca já aberto: escrever o nome.
+        String[] queries = "agba".equals(retroKind)
+                ? RetroGameboyPolicy.searchQueries(
+                        retroName, retroFile)
+                : new String[]{RetroGameboyPolicy
+                        .cleanTitle(retroName)};
+        if (queries.length == 0 || queries[0].isEmpty()) {
+            queries = new String[]{RetroGameboyPolicy
+                    .cleanTitle(retroFile)};
+        }
+        if (queries.length == 0 || queries[0].isEmpty()) {
+            return false;
+        }
+        boolean noGames = retroNoGamesVisible(nodes);
+        // Campo editável de busca já aberto: escrever/corrigir.
         for (AccessibilityNodeInfo node : nodes) {
             if (!node.isVisibleToUser() || !node.isEnabled()) continue;
             String hint = RetroGameboyPolicy.normalize(
@@ -1269,50 +1311,76 @@ public class GameHubAutoService extends AccessibilityService {
             boolean topField = eb.top >= 0 && eb.top
                     < getResources().getDisplayMetrics()
                             .heightPixels / 4;
+            String current = RetroGameboyPolicy.normalize(
+                    textOf(node.getText()));
             // aGBA: campo no topo com placeholder "Search games"
-            // (texto irmão, nem sempre hint/descrição do campo).
+            // (texto irmão). Depois de escrever, o placeholder some:
+            // o campo continua sendo o de busca se já buscamos ou
+            // se ele tem texto.
             boolean agbaField = "agba".equals(retroKind)
                     && topField
-                    && retroSearchPlaceholderSeen(nodes);
-            if (editable
-                    && (RetroGameboyPolicy.isSearchLabel(hint)
+                    && (retroSearchPlaceholderSeen(nodes)
+                            || retroSearchTried
+                            || !current.isEmpty());
+            if (!editable
+                    || !(RetroGameboyPolicy.isSearchLabel(hint)
                             || agbaField)) {
-                // aGBA filtra por title.contains(query): o título
-                // limpo inteiro ("pokemon firered") não é substring
-                // de "Pokemon - FireRed Version (USA)"; usar o
-                // token distintivo ("firered").
-                String query = "agba".equals(retroKind)
-                        ? RetroGameboyPolicy.searchQuery(
-                                retroName, retroFile)
-                        : RetroGameboyPolicy.cleanTitle(retroName);
-                if (query.isEmpty()) {
-                    query = RetroGameboyPolicy
-                            .cleanTitle(retroFile);
+                continue;
+            }
+            if (retroSearchCleared) return false;
+            if (retroSearchExhausted) {
+                // Consultas acabaram sem achar: limpar e voltar à
+                // lista completa para tocar/rolar nela.
+                if (current.isEmpty()) {
+                    retroSearchCleared = true;
+                    return false;
                 }
-                if (query.isEmpty()) return false;
-                Bundle args = new Bundle();
-                args.putCharSequence(
-                        AccessibilityNodeInfo
-                                .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        query);
-                boolean ok = false;
-                try {
-                    node.performAction(
-                            AccessibilityNodeInfo.ACTION_FOCUS);
-                    ok = node.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            args);
-                } catch (Exception ignored) {
-                }
-                retroSearchTextSet = true;
+                setRetroSearchText(node, "");
+                retroSearchCleared = true;
                 retroLastActionAt = now;
-                retroDiag("Busca dele: escreveu \"" + query + "\""
-                        + (ok ? "." : " (o campo recusou o texto)."));
+                retroDiag("Busca dele sem resultado; limpando o "
+                        + "campo e voltando à lista completa.");
                 scheduleRetroPoll(900L);
                 return true;
             }
+            String wanted = queries[Math.min(
+                    retroSearchQueryIndex, queries.length - 1)];
+            if (current.equals(wanted)) {
+                // Consulta atual posta: esperar o filtro agir. Se
+                // deu "No games found" ou demorou sem o jogo
+                // aparecer, passar para a próxima consulta.
+                if (!noGames
+                        && now - retroSearchQueryAt < 1800L) {
+                    scheduleRetroPoll(400L);
+                    return true;
+                }
+                retroDiag("Busca \"" + wanted + "\" não achou o "
+                        + "jogo" + (noGames
+                                ? " (\"No games found\")" : "")
+                        + ".");
+                if (retroSearchQueryIndex + 1 < queries.length) {
+                    retroSearchQueryIndex++;
+                    wanted = queries[retroSearchQueryIndex];
+                } else {
+                    retroSearchExhausted = true;
+                    scheduleRetroPoll(300L);
+                    return true;
+                }
+            }
+            // Campo vazio ou com consulta errada herdada (ex.:
+            // "emerald4" de uma tentativa anterior): corrigir.
+            boolean ok = setRetroSearchText(node, wanted);
+            retroSearchTextSet = true;
+            retroSearchTried = true;
+            retroSearchQuery = wanted;
+            retroSearchQueryAt = now;
+            retroLastActionAt = now;
+            retroDiag("Busca dele: escreveu \"" + wanted + "\""
+                    + (ok ? "." : " (o campo recusou o texto)."));
+            scheduleRetroPoll(900L);
+            return true;
         }
-        if (retroSearchTried) return false;
+        if (retroSearchTried || retroSearchExhausted) return false;
         // Botão claro de buscar jogo (não busca genérica da web).
         for (AccessibilityNodeInfo node : nodes) {
             if (!node.isVisibleToUser() || !node.isEnabled()
@@ -1348,25 +1416,42 @@ public class GameHubAutoService extends AccessibilityService {
                 return true;
             }
         }
-        // Sem busca visível: registrar se a tela é de escanear.
+        retroSearchTried = true;
+        return false;
+    }
+
+    private boolean setRetroSearchText(
+            AccessibilityNodeInfo node, String query) {
+        Bundle args = new Bundle();
+        args.putCharSequence(
+                AccessibilityNodeInfo
+                        .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                query);
+        try {
+            node.performAction(
+                    AccessibilityNodeInfo.ACTION_FOCUS);
+            return node.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean retroNoGamesVisible(
+            List<AccessibilityNodeInfo> nodes) {
         for (AccessibilityNodeInfo node : nodes) {
             if (!node.isVisibleToUser()) continue;
-            String text = RetroGameboyPolicy.normalize(
+            String t = RetroGameboyPolicy.normalize(
                     textOf(node.getText()));
-            String desc = RetroGameboyPolicy.normalize(
+            String d = RetroGameboyPolicy.normalize(
                     textOf(node.getContentDescription()));
-            if (RetroGameboyPolicy.isScanLabel(text)
-                    || RetroGameboyPolicy.isScanLabel(desc)) {
-                if (!retroScanSeen) {
-                    retroScanSeen = true;
-                    retroDiag("Tela dele mostra escanear/importar; "
-                            + "o jogo pode ainda não estar "
-                            + "importado.");
-                }
-                break;
+            if (t.equals("no games found")
+                    || d.equals("no games found")
+                    || t.equals("nenhum jogo encontrado")
+                    || d.equals("nenhum jogo encontrado")) {
+                return true;
             }
         }
-        retroSearchTried = true;
         return false;
     }
 
@@ -1483,6 +1568,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .remove(KEY_PORTABLE_DISARMED_AT)
                 .remove(KEY_PORTABLE_SAW_AT)
                 .remove(KEY_PORTABLE_ACTUAL_PKG)
+                .remove(KEY_PORTABLE_EMU_PKG)
+                .remove(KEY_PORTABLE_EMU_GAME_AT)
                 .apply();
         final GameHubAutoService svc = instance;
         if (svc == null && isPortableConsoleEnabled(context)) {
@@ -1559,6 +1646,81 @@ public class GameHubAutoService extends AccessibilityService {
             portableGiveUpToastShown = false;
             portableReturnCooldownUntil = 0L;
             portableArrivalFailed = false;
+            String emu = prefs.getString(
+                    KEY_PORTABLE_EMU_PKG, "");
+            long emuAt = prefs.getLong(
+                    KEY_PORTABLE_EMU_GAME_AT, 0L);
+            portableEmulatorPkg = emuAt >= returnSessionAt
+                    && emu != null ? emu : "";
+            portableEmulatorGameAt = portableEmulatorPkg.isEmpty()
+                    ? 0L : emuAt;
+            portableEmulatorLibrarySince = 0L;
+        }
+    }
+
+    /**
+     * Mark 30: o jogo de emulador entrou (automação tocou nele ou
+     * a tela de jogo dele foi vista). A partir daí, sair do jogo
+     * para a biblioteca do mesmo emulador volta à grade do
+     * M.A.R.K, igual sair para a tela inicial.
+     */
+    private void markEmulatorGameEntered(String pkg, String name) {
+        if (pkg == null || pkg.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        portableEmulatorPkg = pkg;
+        portableEmulatorGameAt = now;
+        portableEmulatorLibrarySince = 0L;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_PORTABLE_EMU_PKG, pkg)
+                .putLong(KEY_PORTABLE_EMU_GAME_AT, now)
+                .apply();
+        portableDiag("Jogo entrou no emulador (" + pkg
+                + "); sair dele para a biblioteca do emulador "
+                + "volta para a grade do M.A.R.K.");
+    }
+
+    private boolean emulatorLibraryVisibleThrottled(long now) {
+        if (now - portableEmulatorCheckAt < 700L) {
+            return portableEmulatorLibrarySeen;
+        }
+        portableEmulatorCheckAt = now;
+        portableEmulatorLibrarySeen = emulatorLibraryVisible();
+        return portableEmulatorLibrarySeen;
+    }
+
+    /** Biblioteca do emulador na tela (abas/busca dele)? */
+    private boolean emulatorLibraryVisible() {
+        AccessibilityNodeInfo root = foregroundRoot();
+        if (root == null) return false;
+        List<AccessibilityNodeInfo> nodes = collect(root);
+        try {
+            int markers = 0;
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.isVisibleToUser()) continue;
+                String t = RetroGameboyPolicy.normalize(
+                        textOf(node.getText()));
+                String d = RetroGameboyPolicy.normalize(
+                        textOf(node.getContentDescription()));
+                if (RetroGameboyPolicy
+                        .isEmulatorLibraryMarker(t)
+                        || RetroGameboyPolicy
+                                .isEmulatorLibraryMarker(d)) {
+                    markers++;
+                    if (markers >= 1
+                            && (t.equals("all platforms")
+                                    || d.equals(
+                                            "all platforms"))) {
+                        return true;
+                    }
+                    if (markers >= 2) return true;
+                }
+            }
+            return false;
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) {
+                recycle(node);
+            }
+            recycle(root);
         }
     }
 
@@ -1583,6 +1745,9 @@ public class GameHubAutoService extends AccessibilityService {
         portableGiveUpToastShown = false;
         portableReturnCooldownUntil = 0L;
         portableArrivalFailed = false;
+        portableEmulatorPkg = "";
+        portableEmulatorGameAt = 0L;
+        portableEmulatorLibrarySince = 0L;
         handler.removeCallbacks(portableRecentsSearch);
         if (!keepReturnOverlay) removeReturnOverlay();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -1591,6 +1756,8 @@ public class GameHubAutoService extends AccessibilityService {
                 .remove(KEY_PORTABLE_DISARMED_AT)
                 .remove(KEY_PORTABLE_SAW_AT)
                 .remove(KEY_PORTABLE_ACTUAL_PKG)
+                .remove(KEY_PORTABLE_EMU_PKG)
+                .remove(KEY_PORTABLE_EMU_GAME_AT)
                 .apply();
         handler.removeCallbacks(portablePoll);
         // Mark 29: NÃO remover retroPoll aqui. Era a causa de parar
@@ -1784,6 +1951,60 @@ public class GameHubAutoService extends AccessibilityService {
             return;
         }
 
+        // Mark 30: mesmo emulador, jogo já entrou e agora a
+        // biblioteca dele voltou (saiu do jogo pelo Voltar):
+        // trazer a grade do M.A.R.K, sem fechar o emulador.
+        if (!portableEmulatorPkg.isEmpty()
+                && fgPkg.equals(portableEmulatorPkg)
+                && portableEmulatorGameAt >= returnSessionAt
+                && now - portableEmulatorGameAt > 1500L
+                && !automationPendingFresh()
+                && !loadingShown && !teachOverlayShown) {
+            if (RetroGameboyPolicy
+                    .isEmulatorGameActivity(className)) {
+                portableEmulatorLibrarySince = 0L;
+            } else if (emulatorLibraryVisibleThrottled(now)) {
+                if (portableEmulatorLibrarySince == 0L) {
+                    portableEmulatorLibrarySince = now;
+                    portableDiag("Saiu do jogo para a biblioteca "
+                            + "do emulador (" + fgPkg
+                            + "); voltando para a grade do "
+                            + "M.A.R.K.");
+                }
+                if (now - portableEmulatorLibrarySince >= 600L
+                        && portableReturnAttempts
+                                < PortableConsolePolicy
+                                        .MAX_RETURN_ATTEMPTS
+                        && (portableReturnInFlightAt == 0L
+                                || now - portableReturnInFlightAt
+                                        >= PortableConsolePolicy
+                                                .retryDelayMs(
+                                                        portableReturnAttempts))) {
+                    if (portableReturnStartedAt == 0L) {
+                        portableReturnStartedAt = now;
+                    }
+                    portableReturnAttempts++;
+                    portableReturnInFlightAt = now;
+                    int route = PortableConsolePolicy
+                            .routeForAttempt(
+                                    portableReturnAttempts);
+                    portableDiag("Trazendo o M.A.R.K para a "
+                            + "frente da biblioteca do emulador "
+                            + "(tentativa "
+                            + portableReturnAttempts + "/"
+                            + PortableConsolePolicy
+                                    .MAX_RETURN_ATTEMPTS
+                            + ", rota " + routeName(route)
+                            + "); o emulador continua aberto.");
+                    executeReturnRoute(route);
+                    schedulePortablePoll(250L);
+                }
+                return;
+            } else {
+                portableEmulatorLibrarySince = 0L;
+            }
+        }
+
         // Entrou no jogo/app/emulador: pacote real registrado.
         if (PortableConsolePolicy.isGameForegroundCandidate(
                 fgPkg, getPackageName(), isLauncher, isRecents)) {
@@ -1806,6 +2027,14 @@ public class GameHubAutoService extends AccessibilityService {
                 portableDiag("Primeiro plano agora é " + fgPkg
                         + "; sessão segue armada até voltar à "
                         + "grade ou expirar.");
+            }
+            if (RetroGameboyPolicy
+                    .isEmulatorGameActivity(className)
+                    && (portableEmulatorPkg.isEmpty()
+                            || !fgPkg.equals(
+                                    portableEmulatorPkg))) {
+                markEmulatorGameEntered(fgPkg,
+                        returnSessionName);
             }
             // No jogo de novo: zera a sequência de retorno para a
             // próxima saída começar da primeira rota.

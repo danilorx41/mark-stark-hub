@@ -12,7 +12,7 @@ not download emulators. You bring your own games and install the
 emulators yourself; M.A.R.K only organizes the library and launches
 each game in the emulator you have.
 
-## Android (Mark 29) — 20 systems
+## Android (Mark 30) — 20 systems
 
 Launching prefers a **dedicated emulator** for the system when one is
 installed, then **RetroArch** with the listed core, then a message
@@ -70,6 +70,10 @@ Notes:
   so M.A.R.K tries that direct route first and otherwise opens
   aGBA's library and taps the already-imported game for you —
   point aGBA at your ROM folder once (Settings → ROM folders).
+  Since Mark 30 its library search tries cleaned queries in
+  sequence (for example "emerald", never "emerald4"), clears a
+  fruitless search back to the full list, and leaving a game to
+  aGBA's library returns to the M.A.R.K grid.
 - **GBA Emulator: Retro Gameboy** (Metaverse Labs) is another free
   option for GBA, GBC and GB, with ads and in-app purchases
   (accepted since Mark 26). It ignores the ROM intent and opens on its home

@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 29 (versionCode 29)
+- Package: `com.danilo.starkgamehub` · Mark 30 (versionCode 30)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -166,6 +166,21 @@ subscription offers. If the game is not imported yet, M.A.R.K says
 so and asks you to open the emulator once and scan/import the ROM
 folder (Scan Games). The steps are recorded in the copyable launch
 diagnostic.
+
+## Mark 30 — aGBA search and return fixed
+
+Two fixes from real use. The aGBA library search no longer
+searches a glued file token such as "emerald4": queries are tried
+in sequence with trailing glued digits stripped ("emerald", a
+substring of "Pokemon - Emerald Version"), a query that returns
+"No games found" falls through to the next one, and when the
+queries run out M.A.R.K clears the field and returns to the full
+list instead of leaving an empty screen. It never searches when
+the game is already visible. And leaving an emulator game back
+to that emulator's own library now returns to the M.A.R.K grid,
+just like leaving to the Android home screen — no ball, and the
+emulator stays open in the background. Home on the grid still
+goes to the Android home screen.
 
 ## Mark 29 — aGBA library tap fixed
 

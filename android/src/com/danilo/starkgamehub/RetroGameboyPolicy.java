@@ -153,13 +153,102 @@ final class RetroGameboyPolicy {
      * distintivo mais longo do título/arquivo.
      */
     static String searchQuery(String titleRaw, String fileRaw) {
-        String clean = cleanTitle(titleRaw);
-        if (clean.isEmpty()) clean = cleanTitle(fileRaw);
-        String best = "";
-        for (String token : significantTokens(clean)) {
-            if (token.length() >= best.length()) best = token;
+        String[] queries = searchQueries(titleRaw, fileRaw);
+        return queries.length > 0 ? queries[0] : "";
+    }
+
+    /**
+     * Consultas em sequência para busca por substring. Remove
+     * dígitos finais grudados numa palavra ("emerald4" vira
+     * "emerald", que é substring de "Pokemon - Emerald Version"),
+     * prefere o token distintivo mais longo e mantém os demais
+     * como reserva se a primeira consulta não achar nada.
+     */
+    static String[] searchQueries(String titleRaw, String fileRaw) {
+        List<String> tokens = new ArrayList<String>();
+        addSearchTokens(tokens, cleanTitle(titleRaw));
+        addSearchTokens(tokens, cleanTitle(fileRaw));
+        // Mais longo primeiro (mais distintivo); empate mantém a
+        // ordem do título. Ordenação estável simples.
+        for (int i = 1; i < tokens.size(); i++) {
+            String value = tokens.get(i);
+            int j = i - 1;
+            while (j >= 0
+                    && tokens.get(j).length() < value.length()) {
+                tokens.set(j + 1, tokens.get(j));
+                j--;
+            }
+            tokens.set(j + 1, value);
         }
-        return best.length() >= 4 ? best : clean;
+        List<String> out = new ArrayList<String>();
+        for (String token : tokens) {
+            if (token.length() >= 4 && !out.contains(token)) {
+                out.add(token);
+            }
+        }
+        if (out.isEmpty()) {
+            String clean = cleanTitle(titleRaw);
+            if (clean.isEmpty()) clean = cleanTitle(fileRaw);
+            if (!clean.isEmpty()) out.add(clean);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static void addSearchTokens(List<String> out,
+                                        String clean) {
+        for (String token : significantTokens(clean)) {
+            String fixed = stripGluedTrailingDigits(token);
+            if (!fixed.isEmpty() && !out.contains(fixed)) {
+                out.add(fixed);
+            }
+        }
+    }
+
+    /**
+     * "emerald4" -> "emerald"; "sonic2" -> "sonic". Só quando a
+     * parte de letras continua longa o bastante para ser substring
+     * distintiva; números puros e códigos curtos ficam intactos.
+     */
+    static String stripGluedTrailingDigits(String token) {
+        if (token == null) return "";
+        int end = token.length();
+        while (end > 0
+                && Character.isDigit(token.charAt(end - 1))) {
+            end--;
+        }
+        if (end == token.length() || end < 4) return token;
+        String letters = token.substring(0, end);
+        for (int i = 0; i < letters.length(); i++) {
+            if (!Character.isLetter(letters.charAt(i))) {
+                return token;
+            }
+        }
+        return letters;
+    }
+
+    /** Tela de jogo do emulador (aGBA: EmulatorActivity). */
+    static boolean isEmulatorGameActivity(String className) {
+        if (className == null) return false;
+        String c = className.toLowerCase(Locale.ROOT);
+        return c.contains("emulatoractivity")
+                || c.contains("gameactivity")
+                || c.contains("gameplayactivity");
+    }
+
+    /**
+     * Texto que só aparece na biblioteca do emulador, não no jogo:
+     * abas de plataforma e busca de jogos do aGBA/Retro Gameboy.
+     */
+    static boolean isEmulatorLibraryMarker(String normalized) {
+        if (normalized == null) return false;
+        String[] markers = {"all platforms", "todas as plataformas",
+                "search games", "buscar jogos", "no games found",
+                "added games", "jogos adicionados", "my games",
+                "meus jogos"};
+        for (String marker : markers) {
+            if (normalized.equals(marker)) return true;
+        }
+        return false;
     }
 
     /** Botão claro de começar/continuar o jogo já aberto na tela. */
