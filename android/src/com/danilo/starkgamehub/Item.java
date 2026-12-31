@@ -5,8 +5,8 @@ import org.json.JSONObject;
 
 import java.util.UUID;
 
-/** A library item: app, shortcut, ROM game, PC game (GameHub) or
- *  home-screen shortcut imported in launcher mode. */
+/** Um item da biblioteca: app, atalho, jogo ROM, jogo PC (GameHub) ou
+ *  atalho da tela inicial importado no modo launcher. */
 class Item {
     static final String TYPE_APP = "app";
     static final String TYPE_SHORTCUT = "shortcut";
@@ -19,38 +19,39 @@ class Item {
     static final String SYS_PSP = "PSP";
     static final String SYS_PS2 = "PS2";
     static final String SYS_3DS = "3DS";
+    // Demais sistemas do catálogo universal (Catalog.java): PS1, NDS,
+    // GBA, GBC, GB, SNES, NES, N64, GC, WII, MD, 32X, SMS, SATURN, DC.
+    // O id guardado é o do catálogo; nome de exibição vem dele.
     static final String SYS_PC = "PC";
     static final String SYS_GAME = "JOGO";
-    // The other universal-catalog systems (Catalog.java): PS1, NDS,
-    // GBA, GBC, GB, SNES, NES, N64, GC, WII, MD, 32X, SMS, SATURN, DC.
-    // The stored id is the catalog id; the display name comes from it.
 
-    // PC game launchers (GameHub and variants).
+    // Lançadores de jogo PC (GameHub e variantes).
     static final String LAUNCHER_AUTO = "auto";
     static final String LAUNCHER_OFFICIAL = "official";
     static final String LAUNCHER_LITE = "lite";
     static final String LAUNCHER_GAMENATIVE = "gamenative";
-    static final String LAUNCHER_OPEN = "open"; // only opens GameHub
+    static final String LAUNCHER_OPEN = "open"; // só abre o GameHub
 
     String id = UUID.randomUUID().toString();
     String type = TYPE_APP;
     String name = "";
-    String pkg = "";          // target app / shortcut package
-    String activity = "";     // explicit activity (apps)
-    String intentUri = "";    // serialized intent (imported shortcut)
-    String uri = "";          // file URI (ROM / .steam file)
-    String system = SYS_APP;  // APP, ATALHO, a catalog system, PC, JOGO
-    String emulatorPkg = "";  // emulator chosen for this game (ROM)
-    String steamAppId = "";   // PC game: Steam AppID (text, may be empty)
-    String localGameId = "";  // PC game: local/Epic/GOG ID in GameHub
-    String launcher = LAUNCHER_AUTO; // variant that opens the PC game
-    String shortcutId = "";   // home-screen shortcut (launcher mode)
-    long shortcutUser = -1L;  // user/profile serial of the shortcut
-    String coverPath = "";    // cover/icon saved in internal storage
+    String pkg = "";          // app alvo / pacote do atalho
+    String activity = "";     // activity explícita (apps)
+    String intentUri = "";    // intent serializada (atalho importado)
+    String uri = "";          // URI do arquivo (ROM / arquivo .steam)
+    String system = SYS_APP;  // APP, ATALHO, sistema do catálogo, PC, JOGO
+    String emulatorPkg = "";  // emulador escolhido para este jogo (ROM)
+    String steamAppId = "";   // jogo PC: Steam AppID (texto, pode ser vazio)
+    String localGameId = "";  // jogo PC: ID local/Epic/GOG no GameHub
+    String launcher = LAUNCHER_AUTO; // variante que abre o jogo PC
+    String shortcutId = "";   // atalho da tela inicial (modo launcher)
+    long shortcutUser = -1L;  // serial do usuário/perfil do atalho
+    String coverPath = "";    // capa/ícone salvo no armazenamento interno
     String coverSource = "";  // manual, local, online, steam, original
-    boolean coverOriginal = false; // user restored it: don't download a cover on its own
-    boolean homeShortcut = true; // PC game: open via the home-screen shortcut
+    boolean coverOriginal = false; // usuário restaurou: não baixar capa sozinho
+    boolean homeShortcut = true; // jogo PC: abrir pelo atalho da tela inicial
     boolean favorite = false;
+    String groupName = "";    // nome do grupo multi-disco/faixas (Mark 33)
     long lastUsed = 0L;
     long created = System.currentTimeMillis();
 
@@ -76,6 +77,7 @@ class Item {
             o.put("coverOriginal", coverOriginal);
             o.put("homeShortcut", homeShortcut);
             o.put("favorite", favorite);
+            o.put("groupName", groupName);
             o.put("lastUsed", lastUsed);
             o.put("created", created);
         } catch (JSONException ignored) {
@@ -102,13 +104,14 @@ class Item {
         it.coverPath = o.optString("coverPath", "");
         it.coverSource = o.optString("coverSource", "");
         it.coverOriginal = o.optBoolean("coverOriginal", false);
-        // v12: opening via the home-screen shortcut is always on;
-        // the field remains only for compatibility with old data.
+        // v12: abrir pelo atalho da tela inicial é sempre ligado;
+        // o campo fica só para compatibilidade com dados antigos.
         it.homeShortcut = true;
-        // Covers that already existed in v2 were chosen by the user: treat
-        // them as manual so the automatic search never overwrites them.
+        // Capas que já existiam na v2 foram escolhidas pelo usuário: tratar
+        // como manuais para a busca automática nunca sobrescrever.
         if (!it.coverPath.isEmpty() && it.coverSource.isEmpty()) it.coverSource = "manual";
         it.favorite = o.optBoolean("favorite", false);
+        it.groupName = o.optString("groupName", "");
         it.lastUsed = o.optLong("lastUsed", 0L);
         it.created = o.optLong("created", System.currentTimeMillis());
         return it;

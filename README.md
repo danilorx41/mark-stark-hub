@@ -13,10 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, Mark 32) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 33) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
-Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, …).
+Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, Mark 33, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -50,6 +50,8 @@ M.A.R.K was built in a single day, iterating version after version based on real
 - **Cover art from the internet:** one tap downloads cover art for every game missing it — every catalog system from Libretro's public repository, PC games from Steam — with progress, cancel and a report of titles not found. Manually chosen cover art is never overwritten.
 - **Restore original cover art:** per game or for all of them at once; restored cover art won't download again over your choice.
 - **Favorites, recents, search and filters** (all / favorites / recents / one filter per system present in the library / PC / apps / shortcuts).
+- **Multi-part games are one game (Mark 33):** Dreamcast `.gdi` + track `.bin`/`.raw` files and Disc/CD/Part 1/2/3 sets show as a single cover, like in Redream. Tapping launches disc 1 (the `.gdi`/`.cue` entry); long-press → *"Escolher disco…"* (Choose disc) picks another disc. No file is deleted — grouping is display-only, and existing libraries regroup on update.
+- **Console folders (Mark 33, optional):** Settings → *"Separar por console (pastas)"* (Separate by console — folders) turns the home screen into large console folder cards with name and game count, in the spirit of a console menu. Tap a console to see only its games; Back returns to the folders. Search, favorites and recents stay available; turning it off restores the single grid.
 - **Installed apps** can join the grid too.
 - **Trimmed menus:** long-pressing a game shows only what's needed — *"Abrir"* (Open), *"Favoritar"* (Favorite), *"Renomear"* (Rename), *"Trocar capa"* (Change cover art), *"Voltar capa original"* (Restore original cover art), *"Remover do Hub"* (Remove from Hub) (and *"Ensinar atalho"* — Teach shortcut — on GameHub games).
 

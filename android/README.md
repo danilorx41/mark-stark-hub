@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 32 (versionCode 32)
+- Package: `com.danilo.starkgamehub` · Mark 33 (versionCode 33)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -243,3 +243,28 @@ Mark 32 shows this warning at the top of M.A.R.K Settings whenever
 the service is off, and when you try a GameHub/aGBA/Retro Gameboy
 game without it, instead of stopping halfway on the other app's
 screen. Full emulator list: [../docs/emulators.md](../docs/emulators.md).
+
+
+## Mark 33 — multi-part grouping and console folders
+
+**Dreamcast and multi-disc games are one game.** A `.gdi` with its
+track `.bin`/`.raw` files, a `.cue` with its data tracks, and
+Disc/CD/Part 1/2/3 sets (`.cdi`, `.iso`, `.chd`, …) now show as a
+single cover in the grid, the way Redream presents them. Tapping
+launches the right entry — disc 1, preferring `.m3u`/`.gdi`/`.cue`
+over track files — and long-press → "Escolher disco…" (Choose
+disc) lets you pick another disc. Favorite, recents, cover art,
+search and counts belong to the group. Nothing is deleted from the
+device; grouping is display-only, and a library built by earlier
+versions regroups itself when Mark 33 opens. Track-only files
+(`track01.bin`, `track02.raw`) join the game in the same folder
+instead of appearing as games.
+
+**Console folders (optional).** Settings → "Separar por console
+(pastas)" (Separate by console — folders) replaces the single grid
+with large folder cards per console — name, colored badge and game
+count — in the spirit of a console home menu, plus Favorites and
+Recents when they exist. Tapping a folder shows only that console's
+games with a small "‹ Pastas" chip to go back; Back also returns to
+the folders. Search still searches everything, and turning the
+option off restores the Mark 32 grid exactly.

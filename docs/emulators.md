@@ -175,3 +175,13 @@ Notes:
   beyond the Dolphin and Vita3K cases above, M.A.R.K cannot add them,
   so prefer an emulator that opens a game file passed as a plain
   argument.
+
+
+## Multi-part games (Mark 33)
+
+Dreamcast games split across files — a `.gdi` plus track
+`.bin`/`.raw` files — and multi-disc sets (Disc/CD/Part 1/2/3) are
+grouped into a single library entry, like in Redream. M.A.R.K
+launches disc 1 through the `.gdi`/`.cue` entry file; long-press a
+multi-disc game and choose "Escolher disco…" to start another disc.
+Grouping never deletes or moves your files.

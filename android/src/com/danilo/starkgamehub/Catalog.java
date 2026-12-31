@@ -635,7 +635,7 @@ class Catalog {
     static {
         String[] ambiguous = {"iso", "bin", "chd", "zip", "7z", "cue", "m3u",
                 "gz", "img", "mdf", "nrg", "elf", "pbp", "rvz", "pkg",
-                "ccd"};
+                "ccd", "raw"};
         for (String ext : ambiguous) AMBIGUOUS.add(ext);
         String[] disc = {"iso", "chd", "cue", "m3u", "img", "mdf", "nrg",
                 "ccd"};
@@ -724,6 +724,11 @@ class Catalog {
     private static boolean ambiguousFits(String ext, String system) {
         if ("zip".equals(ext) || "7z".equals(ext)) return true;
         if (DISC_EXTS.contains(ext)) return DISC_SYSTEMS.contains(system);
+        if ("raw".equals(ext)) {
+            // Faixa de dados de jogo de disco (Dreamcast .gdi etc.):
+            // só entra como parte do grupo, nunca como jogo solto.
+            return DISC_SYSTEMS.contains(system);
+        }
         if ("bin".equals(ext)) {
             return DISC_SYSTEMS.contains(system)
                     || "MD".equals(system) || "32X".equals(system)
@@ -772,12 +777,16 @@ class Catalog {
                 if (unique.equals(ext)) return def.id;
             }
             // Escolha explícita: extensão compartilhada vale para ela.
+            if ("raw".equals(ext)) {
+                return DISC_SYSTEMS.contains(def.id) ? def.id : null;
+            }
             if (AMBIGUOUS.contains(ext)) return def.id;
             return null;
         }
         String unique = uniqueSystemForExt(ext);
         if (unique != null) return unique;
         if (!AMBIGUOUS.contains(ext)) return null;
+        if ("raw".equals(ext) && folderSystem(path) == null) return null;
         String folder = folderSystem(path);
         if (folder != null) {
             return ambiguousFits(ext, folder) ? folder : null;

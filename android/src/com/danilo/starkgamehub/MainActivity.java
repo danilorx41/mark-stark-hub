@@ -235,6 +235,8 @@ public class MainActivity extends Activity {
     private final Map<String, Bitmap> coverCache = new HashMap<String, Bitmap>();
 
     private String filter = FILTER_ALL;
+    // Mark 33: pasta de console aberta (null = raiz das pastas).
+    private String openFolder = null;
     private String hubQuery = "";
     private String pickerQuery = "";
     private final Set<String> pickerSelection = new HashSet<String>();
@@ -245,6 +247,7 @@ public class MainActivity extends Activity {
     private GridView hubGrid;
     private int hubColumns = 3;
     private LinearLayout hubSearchBar;
+    private TextView hubFolderChip;
     private EditText hubSearchField;
     private List<Emu> detectedEmus = null;
     private TextView hubEmpty;
@@ -347,6 +350,7 @@ public class MainActivity extends Activity {
         if (hubSearchBar != null) hubSearchBar.setVisibility(View.GONE);
         hideKeyboard();
         filter = FILTER_ALL;
+        openFolder = null;
         if (wasPicker || hubGrid == null) {
             showHub();
         } else {
@@ -540,6 +544,20 @@ public class MainActivity extends Activity {
             if (hubSearchField != null) hubSearchField.setText("");
             hubSearchBar.setVisibility(View.GONE);
             hideKeyboard();
+            refreshHubGrid();
+            return;
+        }
+        // Mark 33: dentro de uma pasta de console (ou em
+        // Favoritos/Recentes com pastas ligadas), Voltar retorna
+        // para a raiz das pastas.
+        if (openFolder != null) {
+            openFolder = null;
+            filter = FILTER_ALL;
+            refreshHubGrid();
+            return;
+        }
+        if (consoleFoldersEnabled() && !FILTER_ALL.equals(filter)) {
+            filter = FILTER_ALL;
             refreshHubGrid();
             return;
         }
@@ -989,6 +1007,26 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
 
+        // Mark 33: chip pequeno para voltar às pastas de consoles.
+        hubFolderChip = text("", 13, TEXT, true);
+        hubFolderChip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        hubFolderChip.setBackground(rounded(Color.argb(225, 27, 28, 32),
+                CARD_BORDER, 18));
+        hubFolderChip.setElevation(dp(6));
+        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        chipLp.setMargins(dp(12), dp(12), 0, 0);
+        hubFolderChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                openFolder = null;
+                filter = FILTER_ALL;
+                refreshHubGrid();
+            }
+        });
+        hubFolderChip.setVisibility(View.GONE);
+        root.addView(hubFolderChip, chipLp);
+
         // A bolinha: pequena, no canto inferior, abre o menu com tudo.
         TextView ball = text("≡", 20, ACCENT_DARK, true);
         ball.setGravity(Gravity.CENTER);
@@ -1063,8 +1101,9 @@ public class MainActivity extends Activity {
         actions.add(23);
         labels.add("Configurações"); actions.add(12);
         new AlertDialog.Builder(this)
-                .setTitle("M.A.R.K · " + items.size()
-                        + (items.size() == 1 ? " jogo" : " jogos"))
+                .setTitle("M.A.R.K · " + groupedRepresentatives().size()
+                        + (groupedRepresentatives().size() == 1
+                                ? " jogo" : " jogos"))
                 .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
@@ -1157,6 +1196,11 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         filter = values.get(which);
+                        openFolder = consoleFoldersEnabled()
+                                && !FILTER_ALL.equals(filter)
+                                && !FILTER_FAV.equals(filter)
+                                && !FILTER_RECENT.equals(filter)
+                                ? filter : null;
                         refreshHubGrid();
                     }
                 })
@@ -1190,6 +1234,11 @@ public class MainActivity extends Activity {
                 + "Modo console automático ao abrir jogo: "
                 + (portableOn ? "ligado" : "desligado"));
         settingActions.add(4);
+        boolean foldersOn = consoleFoldersEnabled();
+        settingLabels.add((foldersOn ? "\u2713 " : "")
+                + "Separar por console (pastas): "
+                + (foldersOn ? "ligado" : "desligado"));
+        settingActions.add(8);
         settingLabels.add("Skin do fundo");
         settingActions.add(5);
         settingLabels.add("Diagnóstico da abertura");
@@ -1234,6 +1283,18 @@ public class MainActivity extends Activity {
                                                     + "automática.")
                                     : "Modo console automático "
                                             + "desligado.");
+                        } else if (action == 8) {
+                            boolean next = !consoleFoldersEnabled();
+                            prefs.edit().putBoolean("console_folders", next)
+                                    .apply();
+                            openFolder = null;
+                            filter = FILTER_ALL;
+                            toast(next
+                                    ? "Pastas por console ligadas: "
+                                            + "toque num console para "
+                                            + "ver só os jogos dele."
+                                    : "Pastas por console desligadas.");
+                            refreshHubGrid();
                         } else if (action == 5) {
                             showSkinDialog();
                         } else if (action == 7) {
@@ -1683,6 +1744,362 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------ Mark 33: grupos e pastas
+
+    private boolean consoleFoldersEnabled() {
+        return prefs.getBoolean("console_folders", false);
+    }
+
+    private boolean isFolderRoot() {
+        return consoleFoldersEnabled() && openFolder == null
+                && FILTER_ALL.equals(filter)
+                && (hubQuery == null || hubQuery.trim().isEmpty());
+    }
+
+    /** Nome do arquivo de um item ROM (pela URI), ou o nome dele. */
+    private String fileNameOfItem(Item it) {
+        if (it.uri != null && !it.uri.isEmpty()) {
+            String decoded = Uri.decode(it.uri);
+            int slash = decoded.lastIndexOf('/');
+            String file = slash >= 0 ? decoded.substring(slash + 1) : decoded;
+            if (!file.isEmpty()) return file;
+        }
+        return it.name == null ? "" : it.name;
+    }
+
+    private Item cloneItem(Item src) {
+        Item it = new Item();
+        it.id = src.id; it.type = src.type; it.name = src.name;
+        it.pkg = src.pkg; it.activity = src.activity;
+        it.intentUri = src.intentUri; it.uri = src.uri;
+        it.system = src.system; it.emulatorPkg = src.emulatorPkg;
+        it.steamAppId = src.steamAppId; it.localGameId = src.localGameId;
+        it.launcher = src.launcher; it.shortcutId = src.shortcutId;
+        it.shortcutUser = src.shortcutUser; it.coverPath = src.coverPath;
+        it.coverSource = src.coverSource;
+        it.coverOriginal = src.coverOriginal;
+        it.homeShortcut = src.homeShortcut; it.favorite = src.favorite;
+        it.groupName = src.groupName; it.lastUsed = src.lastUsed;
+        it.created = src.created;
+        return it;
+    }
+
+    // Partes de cada grupo, pela id do representante (reconstruído a
+    // cada listagem; os arquivos continuam todos na biblioteca).
+    private final Map<String, List<Item>> groupPartsById =
+            new HashMap<String, List<Item>>();
+
+    private List<Item> groupParts(Item representative) {
+        List<Item> parts = groupPartsById.get(representative.id);
+        if (parts != null && !parts.isEmpty()) return parts;
+        Item original = findItem(representative.id);
+        List<Item> single = new ArrayList<Item>();
+        single.add(original != null ? original : representative);
+        return single;
+    }
+
+    /**
+     * Uma entrada por jogo: .gdi/.cue + faixas e Disc/Part 1/2/3 do
+     * mesmo título viram uma capa só (como no Redream). O
+     * representante é a entrada certa para abrir (disco 1, .gdi/.cue
+     * antes das faixas); favorito/recência/capa são do grupo.
+     * Itens antigos são reagrupados na leitura, sem apagar nada.
+     */
+    private List<Item> groupedRepresentatives() {
+        Map<String, List<Item>> groups =
+                new java.util.LinkedHashMap<String, List<Item>>();
+        Map<String, List<Item>> trackOnlyByFolder =
+                new HashMap<String, List<Item>>();
+        for (Item it : items) {
+            if (!Item.TYPE_ROM.equals(it.type)) {
+                List<Item> single = new ArrayList<Item>();
+                single.add(it);
+                groups.put("item|" + it.id, single);
+                continue;
+            }
+            GameGrouping.Part part =
+                    GameGrouping.parse(fileNameOfItem(it));
+            String folder = parentPathOfUri(it.uri == null ? "" : it.uri);
+            if (part.baseKey.isEmpty()) {
+                String key = it.system + "|" + folder.toLowerCase(Locale.ROOT);
+                List<Item> list = trackOnlyByFolder.get(key);
+                if (list == null) {
+                    list = new ArrayList<Item>();
+                    trackOnlyByFolder.put(key, list);
+                }
+                list.add(it);
+                continue;
+            }
+            String key = GameGrouping.groupKey(it.system, folder, part);
+            List<Item> list = groups.get(key);
+            if (list == null) {
+                list = new ArrayList<Item>();
+                groups.put(key, list);
+            }
+            list.add(it);
+        }
+        // Faixas sem título (track01.bin/.raw): entram no grupo do
+        // jogo da mesma pasta quando há um só candidato com entrada
+        // (.gdi/.cue/.cdi); sem candidato, não viram jogo na grade.
+        for (Map.Entry<String, List<Item>> entry
+                : trackOnlyByFolder.entrySet()) {
+            String folderKey = entry.getKey();
+            List<Item> candidate = null;
+            int candidates = 0;
+            for (Map.Entry<String, List<Item>> group : groups.entrySet()) {
+                if (!group.getKey().startsWith(folderKey + "|")) continue;
+                for (Item it : group.getValue()) {
+                    String ext = GameGrouping.extensionOf(fileNameOfItem(it));
+                    if ("gdi".equals(ext) || "cue".equals(ext)
+                            || "cdi".equals(ext) || "m3u".equals(ext)) {
+                        candidate = group.getValue();
+                        candidates++;
+                        break;
+                    }
+                }
+            }
+            if (candidates == 1 && candidate != null) {
+                candidate.addAll(entry.getValue());
+            }
+        }
+
+        groupPartsById.clear();
+        List<Item> representatives = new ArrayList<Item>();
+        for (List<Item> parts : groups.values()) {
+            if (parts.isEmpty()) continue;
+            List<Item> sorted = new ArrayList<Item>(parts);
+            Collections.sort(sorted, new Comparator<Item>() {
+                @Override public int compare(Item a, Item b) {
+                    GameGrouping.Part pa =
+                            GameGrouping.parse(fileNameOfItem(a));
+                    GameGrouping.Part pb =
+                            GameGrouping.parse(fileNameOfItem(b));
+                    if (pa.launchable != pb.launchable) {
+                        return pa.launchable ? -1 : 1;
+                    }
+                    int da = pa.disc > 0 ? pa.disc : 1;
+                    int db = pb.disc > 0 ? pb.disc : 1;
+                    if (da != db) return da - db;
+                    int la = GameGrouping.launchPriority(pa.ext);
+                    int lb = GameGrouping.launchPriority(pb.ext);
+                    if (la != lb) return la - lb;
+                    if (pa.track != pb.track) return pa.track - pb.track;
+                    return fileNameOfItem(a)
+                            .compareToIgnoreCase(fileNameOfItem(b));
+                }
+            });
+            Item head = sorted.get(0);
+            // Grupo só de faixas não é jogo.
+            if (Item.TYPE_ROM.equals(head.type)
+                    && !GameGrouping.parse(fileNameOfItem(head)).launchable) {
+                continue;
+            }
+            Item representative = cloneItem(head);
+            boolean favorite = false;
+            long lastUsed = 0L;
+            String groupName = "";
+            for (Item part : sorted) {
+                favorite = favorite || part.favorite;
+                lastUsed = Math.max(lastUsed, part.lastUsed);
+                if (groupName.isEmpty() && part.groupName != null) {
+                    groupName = part.groupName;
+                }
+                if ((representative.coverPath == null
+                        || representative.coverPath.isEmpty())
+                        && part.coverPath != null
+                        && !part.coverPath.isEmpty()) {
+                    representative.coverPath = part.coverPath;
+                    representative.coverSource = part.coverSource;
+                }
+            }
+            representative.favorite = favorite;
+            representative.lastUsed = lastUsed;
+            if (!groupName.isEmpty()) {
+                representative.name = groupName;
+                representative.groupName = groupName;
+            } else if (sorted.size() > 1) {
+                String display = GameGrouping.parse(fileNameOfItem(head))
+                        .displayBase;
+                if (!display.isEmpty()) representative.name = display;
+            }
+            groupPartsById.put(representative.id, sorted);
+            representatives.add(representative);
+        }
+        return representatives;
+    }
+
+    /** Discos/partes que dá para abrir (sem as faixas). */
+    private List<Item> launchableParts(Item representative) {
+        List<Item> parts = groupParts(representative);
+        boolean hasEntry = false;
+        for (Item part : parts) {
+            String ext = GameGrouping.extensionOf(fileNameOfItem(part));
+            if ("gdi".equals(ext) || "cue".equals(ext)
+                    || "m3u".equals(ext)) {
+                hasEntry = true;
+            }
+        }
+        List<Item> out = new ArrayList<Item>();
+        Set<Integer> seenDiscs = new HashSet<Integer>();
+        for (Item part : parts) {
+            GameGrouping.Part parsed =
+                    GameGrouping.parse(fileNameOfItem(part));
+            if (!parsed.launchable) continue;
+            // Com .gdi/.cue no grupo, o .bin/.img do mesmo disco é
+            // faixa de dados, não um disco para escolher.
+            if (hasEntry && ("bin".equals(parsed.ext)
+                    || "img".equals(parsed.ext))) {
+                continue;
+            }
+            int disc = parsed.disc > 0 ? parsed.disc : 1;
+            if (parts.size() > 1 && !seenDiscs.add(disc)) continue;
+            out.add(part);
+        }
+        if (out.isEmpty() && !parts.isEmpty()) out.add(parts.get(0));
+        return out;
+    }
+
+    private void showDiscChooser(final Item representative) {
+        final List<Item> discs = launchableParts(representative);
+        if (discs.size() <= 1) {
+            launchItem(representative);
+            return;
+        }
+        String[] labels = new String[discs.size()];
+        for (int i = 0; i < discs.size(); i++) {
+            Item part = discs.get(i);
+            labels[i] = GameGrouping.discLabel(
+                    GameGrouping.parse(fileNameOfItem(part)),
+                    fileNameOfItem(part));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(representative.name)
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        launchItem(cloneItem(discs.get(which)));
+                    }
+                })
+                .show();
+    }
+
+    /** Uma pasta de console na raiz estilo menu de console. */
+    private static class FolderEntry {
+        String key;
+        String label;
+        String shortLabel;
+        int count;
+        int color;
+    }
+
+    private int folderColor(String key) {
+        String[] palette = {"#2563EB", "#DC2626", "#059669", "#D97706",
+                "#7C3AED", "#0891B2", "#DB2777", "#4D7C0F", "#B45309",
+                "#0F766E", "#9333EA", "#1D4ED8"};
+        int hash = key == null ? 0 : Math.abs(key.hashCode());
+        return Color.parseColor(palette[hash % palette.length]);
+    }
+
+    private List<FolderEntry> folderEntries() {
+        List<Item> representatives = groupedRepresentatives();
+        boolean hideEmus = prefs.getBoolean("hide_emulators", false);
+        Set<String> emuPkgs = new HashSet<String>();
+        if (hideEmus) {
+            for (Emu emu : detectEmulators()) emuPkgs.add(emu.pkg);
+        }
+        Map<String, Integer> counts = new HashMap<String, Integer>();
+        int favorites = 0, recents = 0;
+        for (Item it : representatives) {
+            if (hideEmus && Item.TYPE_APP.equals(it.type)
+                    && emuPkgs.contains(it.pkg)) continue;
+            if (it.favorite) favorites++;
+            if (it.lastUsed > 0) recents++;
+            String key;
+            if (Item.TYPE_ROM.equals(it.type)) key = it.system;
+            else if (Item.TYPE_PC.equals(it.type)) key = Item.SYS_PC;
+            else if (Item.TYPE_APP.equals(it.type)) key = "Apps";
+            else key = "Atalhos";
+            Integer count = counts.get(key);
+            counts.put(key, count == null ? 1 : count + 1);
+        }
+        List<FolderEntry> out = new ArrayList<FolderEntry>();
+        if (favorites > 0) {
+            FolderEntry entry = new FolderEntry();
+            entry.key = FILTER_FAV; entry.label = "Favoritos";
+            entry.shortLabel = "★"; entry.count = favorites;
+            entry.color = Color.parseColor("#B45309");
+            out.add(entry);
+        }
+        if (recents > 0) {
+            FolderEntry entry = new FolderEntry();
+            entry.key = FILTER_RECENT; entry.label = "Recentes";
+            entry.shortLabel = "◷"; entry.count = recents;
+            entry.color = Color.parseColor("#0F766E");
+            out.add(entry);
+        }
+        for (Catalog.SysDef def : Catalog.all()) {
+            Integer count = counts.get(def.id);
+            if (count == null) continue;
+            FolderEntry entry = new FolderEntry();
+            entry.key = def.id; entry.label = def.full;
+            entry.shortLabel = def.display; entry.count = count;
+            entry.color = folderColor(def.id);
+            out.add(entry);
+        }
+        String[][] extras = {{Item.SYS_GAME, "Sem sistema", "?"},
+                {Item.SYS_PC, "PC (GameHub)", "PC"},
+                {"Apps", "Apps", "App"}, {"Atalhos", "Atalhos", "↗"}};
+        for (String[] extra : extras) {
+            Integer count = counts.get(extra[0]);
+            if (count == null) continue;
+            FolderEntry entry = new FolderEntry();
+            entry.key = extra[0]; entry.label = extra[1];
+            entry.shortLabel = extra[2]; entry.count = count;
+            entry.color = folderColor(extra[0]);
+            out.add(entry);
+        }
+        return out;
+    }
+
+    private View folderCard(FolderEntry entry) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setBackground(rounded(Color.argb(225, 30, 31, 36),
+                CARD_BORDER, 20));
+
+        TextView icon = text(entry.shortLabel, 26, Color.WHITE, true);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(rounded(entry.color, 0, 16));
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        int cols = folderColumns();
+        int colDp = widthDp > 0 ? (widthDp - 24 - (cols - 1) * 12) / cols
+                : 160;
+        int iconH = Math.max(dp(84), Math.min(dp(150),
+                dp(Math.round(colDp * 0.62f))));
+        card.addView(icon, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, iconH));
+
+        TextView name = text(entry.label, 15, TEXT, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setPadding(0, dp(10), 0, 0);
+        card.addView(name);
+        TextView count = text(entry.count
+                + (entry.count == 1 ? " jogo" : " jogos"), 12, MUTED, false);
+        card.addView(count);
+        return card;
+    }
+
+    private int folderColumns() {
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        if (widthDp <= 0) return 2;
+        int cols = Math.round(widthDp / 190f);
+        if (cols < 2) cols = 2;
+        if (cols > 4) cols = 4;
+        return cols;
+    }
+
     private boolean itemMatchesFilter(Item it) {
         if (FILTER_ALL.equals(filter)) return true;
         if (FILTER_FAV.equals(filter)) return it.favorite;
@@ -1695,6 +2112,19 @@ public class MainActivity extends Activity {
         return filter.equals(it.system);
     }
 
+    private boolean groupMatchesQuery(Item representative, String q) {
+        for (Item part : groupParts(representative)) {
+            if (part.name != null
+                    && part.name.toLowerCase(Locale.ROOT).contains(q)) {
+                return true;
+            }
+            if (fileNameOfItem(part).toLowerCase(Locale.ROOT).contains(q)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private List<Item> hubItems() {
         List<Item> list = new ArrayList<Item>();
         String q = hubQuery == null ? "" : hubQuery.trim().toLowerCase(Locale.ROOT);
@@ -1703,13 +2133,14 @@ public class MainActivity extends Activity {
         if (hideEmus) {
             for (Emu emu : detectEmulators()) emuPkgs.add(emu.pkg);
         }
-        for (Item it : items) {
+        for (Item it : groupedRepresentatives()) {
             if (hideEmus && Item.TYPE_APP.equals(it.type) && emuPkgs.contains(it.pkg)) continue;
             if (!itemMatchesFilter(it)) continue;
             if (!q.isEmpty() && !it.name.toLowerCase(Locale.ROOT).contains(q)
                     && !it.system.toLowerCase(Locale.ROOT).contains(q)
                     && !Catalog.displayName(it.system)
-                            .toLowerCase(Locale.ROOT).contains(q)) continue;
+                            .toLowerCase(Locale.ROOT).contains(q)
+                    && !groupMatchesQuery(it, q)) continue;
             list.add(it);
         }
         if (FILTER_RECENT.equals(filter)) {
@@ -1734,6 +2165,59 @@ public class MainActivity extends Activity {
     private void refreshHubGrid() {
         if (hubGrid == null || onPickerScreen) return;
 
+        if (hubFolderChip != null) {
+            if (openFolder != null) {
+                hubFolderChip.setText("\u2039 Pastas \u00b7 "
+                        + filterLabel());
+                hubFolderChip.setVisibility(View.VISIBLE);
+            } else {
+                hubFolderChip.setVisibility(View.GONE);
+            }
+        }
+
+        if (isFolderRoot()) {
+            final List<FolderEntry> folders = folderEntries();
+            hubGrid.setNumColumns(folderColumns());
+            hubGrid.setPadding(dp(12), dp(12), dp(12), dp(76));
+            hubGrid.setAdapter(new BaseAdapter() {
+                @Override public int getCount() { return folders.size(); }
+                @Override public Object getItem(int i) { return folders.get(i); }
+                @Override public long getItemId(int i) { return i; }
+                @Override
+                public View getView(int i, View convert, ViewGroup parent) {
+                    return folderCard(folders.get(i));
+                }
+            });
+            hubGrid.setOnItemClickListener(
+                    new AdapterView.OnItemClickListener() {
+                @Override
+                public void onItemClick(AdapterView<?> parent, View view,
+                        int pos, long id) {
+                    FolderEntry entry = folders.get(pos);
+                    filter = entry.key;
+                    openFolder = FILTER_FAV.equals(entry.key)
+                            || FILTER_RECENT.equals(entry.key)
+                            ? null : entry.key;
+                    refreshHubGrid();
+                    hubGrid.setSelection(0);
+                }
+            });
+            hubGrid.setOnItemLongClickListener(null);
+            if (folders.isEmpty()) {
+                hubEmpty.setVisibility(View.VISIBLE);
+                hubEmpty.setText("Sua biblioteca está vazia.\n\n"
+                        + "Toque na bolinha no canto e adicione um app, "
+                        + "um atalho ou uma pasta de jogos.");
+            } else {
+                hubEmpty.setVisibility(View.GONE);
+            }
+            return;
+        }
+
+        hubColumns = computeColumns();
+        hubGrid.setNumColumns(hubColumns);
+        hubGrid.setPadding(dp(12), openFolder != null ? dp(64) : dp(12),
+                dp(12), dp(76));
         final List<Item> list = hubItems();
         hubGrid.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return list.size(); }
@@ -1760,7 +2244,7 @@ public class MainActivity extends Activity {
 
         if (list.isEmpty()) {
             hubEmpty.setVisibility(View.VISIBLE);
-            if (items.isEmpty()) {
+            if (groupedRepresentatives().isEmpty()) {
                 hubEmpty.setText("Sua biblioteca está vazia.\n\nToque na bolinha no canto "
                         + "e adicione um app, um atalho ou uma pasta de jogos.");
             } else if (FILTER_FAV.equals(filter)) {
@@ -1815,8 +2299,11 @@ public class MainActivity extends Activity {
             coverFrame.addView(t, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        // Selinho do sistema
-        TextView badge = text(Catalog.displayName(it.system), 9, ACCENT, true);
+        // Selinho do sistema (+ discos quando é multi-disco)
+        int discCount = launchableParts(it).size();
+        TextView badge = text(Catalog.displayName(it.system)
+                + (discCount > 1 ? " \u00b7 " + discCount + " discos" : ""),
+                9, ACCENT, true);
         badge.setPadding(dp(6), dp(2), dp(6), dp(2));
         badge.setBackground(rounded(Color.argb(190, 12, 13, 15), 0, 8));
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
@@ -1872,6 +2359,9 @@ public class MainActivity extends Activity {
         final List<String> labels = new ArrayList<String>();
         final List<Integer> actions = new ArrayList<Integer>();
         labels.add("Abrir"); actions.add(0);
+        if (launchableParts(it).size() > 1) {
+            labels.add("Escolher disco\u2026"); actions.add(14);
+        }
         labels.add(it.favorite ? "Remover dos favoritos" : "★ Favoritar"); actions.add(1);
         labels.add("Renomear"); actions.add(2);
         labels.add("Trocar capa"); actions.add(3);
@@ -1905,10 +2395,22 @@ public class MainActivity extends Activity {
                         int action = actions.get(which);
                         if (action == 0) {
                             launchItem(it);
+                        } else if (action == 14) {
+                            showDiscChooser(it);
                         } else if (action == 1) {
-                            it.favorite = !it.favorite;
+                            boolean next = !it.favorite;
+                            for (Item part : groupParts(it)) {
+                                part.favorite = next;
+                            }
                             saveItems();
                             refreshHubGrid();
+                        } else if (action == 3) {
+                            pendingCoverItemId = it.id;
+                            pickImage(REQ_COVER);
+                        } else if (action == 11) {
+                            Item original = findItem(it.id);
+                            restoreOriginalCover(original != null
+                                    ? original : it);
                         } else if (action == 2) {
                             showRenameDialog(it);
                         } else if (action == 4) {
@@ -1918,7 +2420,9 @@ public class MainActivity extends Activity {
                         } else if (action == 13) {
                             startTeachHomeShortcut(it);
                         } else if (action == 6) {
-                            items.remove(it);
+                            // Sai o grupo inteiro da biblioteca;
+                            // nenhum arquivo do aparelho é apagado.
+                            items.removeAll(groupParts(it));
                             saveItems();
                             refreshHubGrid();
                             toast(it.name + " saiu do Hub.");
@@ -1943,6 +2447,11 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         String name = input.getText().toString().trim();
                         if (!name.isEmpty()) {
+                            for (Item part : groupParts(it)) {
+                                part.groupName = name;
+                            }
+                            Item original = findItem(it.id);
+                            if (original != null) original.name = name;
                             it.name = name;
                             saveItems();
                             refreshHubGrid();
@@ -1972,9 +2481,13 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (!systems[which].equals(it.system)) {
+                            for (Item part : groupParts(it)) {
+                                part.system = systems[which];
+                                // Emulador escolhido era do sistema
+                                // antigo: volta ao automático do novo.
+                                part.emulatorPkg = "";
+                            }
                             it.system = systems[which];
-                            // Emulador escolhido era do sistema antigo:
-                            // volta ao automático do sistema novo.
                             it.emulatorPkg = "";
                         }
                         saveItems();
@@ -2056,7 +2569,9 @@ public class MainActivity extends Activity {
     }
 
     private void markUsed(Item it) {
-        it.lastUsed = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        it.lastUsed = now;
+        for (Item part : groupParts(it)) part.lastUsed = now;
         saveItems();
         if (FILTER_RECENT.equals(filter)) refreshHubGrid();
     }
@@ -2270,12 +2785,18 @@ public class MainActivity extends Activity {
                             showAppChooser("Escolha o emulador", new AppChosen() {
                                 @Override
                                 public void onChosen(AppInfo app) {
+                                    for (Item part : groupParts(it)) {
+                                        part.emulatorPkg = app.pkg;
+                                    }
                                     it.emulatorPkg = app.pkg;
                                     saveItems();
                                     toast("Emulador de \"" + it.name + "\": " + app.label);
                                 }
                             });
                         } else {
+                            for (Item part : groupParts(it)) {
+                                part.emulatorPkg = pkg;
+                            }
                             it.emulatorPkg = pkg;
                             saveItems();
                             toast(pkg.isEmpty()
@@ -3160,6 +3681,7 @@ public class MainActivity extends Activity {
                             }
                         }
                         int added = 0;
+                        int groupsBefore = groupedRepresentatives().size();
                         final List<Item> addedItems = new ArrayList<Item>();
                         for (Item it : found) {
                             boolean dupSteam = Item.TYPE_PC.equals(it.type)
@@ -3178,12 +3700,19 @@ public class MainActivity extends Activity {
                         }
                         saveItems();
                         refreshHubGrid();
+                        int newGames = groupedRepresentatives().size()
+                                - groupsBefore;
                         if (added == 0) {
                             toast(found.isEmpty()
                                     ? "Nenhum jogo encontrado nessa pasta."
                                     : "Esses jogos já estavam no Hub.");
+                        } else if (newGames <= 0) {
+                            toast("Partes adicionadas aos jogos que já "
+                                    + "estavam no Hub, senhor Stark.");
                         } else {
-                            toast(added + (added == 1 ? " jogo adicionado" : " jogos adicionados")
+                            toast(newGames + (newGames == 1
+                                    ? " jogo adicionado"
+                                    : " jogos adicionados")
                                     + ", senhor Stark.");
                         }
                         // PS3 (explicação) -> sistema dos ambíguos, uma
@@ -3466,6 +3995,9 @@ public class MainActivity extends Activity {
         final Map<String, List<Item>> byFolder =
                 new java.util.LinkedHashMap<String, List<Item>>();
         for (Item it : addedItems) {
+            // Faixa de disco não pergunta sistema: ela pertence ao
+            // grupo do .gdi/.cue da pasta.
+            if (GameGrouping.parse(fileNameOfItem(it)).trackFile) continue;
             if (Item.TYPE_ROM.equals(it.type)
                     && Item.SYS_GAME.equals(it.system)) {
                 String folder = parentPathOfUri(it.uri);
@@ -3620,7 +4152,7 @@ public class MainActivity extends Activity {
     private List<Item> missingCoverItems(Item exclude,
                                          boolean includeRestored) {
         List<Item> targets = new ArrayList<Item>();
-        for (Item it : items) {
+        for (Item it : groupedRepresentatives()) {
             if (exclude != null && it.id.equals(exclude.id)) continue;
             if (!Item.TYPE_ROM.equals(it.type) && !Item.TYPE_PC.equals(it.type)) continue;
             if (hasCoverFile(it)) continue; // já tem: não baixa de novo
