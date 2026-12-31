@@ -53,7 +53,9 @@ Sega Saturn and Dreamcast. Each entry carries the system's extensions,
 identifying folder names, Libretro cover folder and a suggested emulator
 (PPSSPP, Vita3K, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG,
 Snes9x, Mesen, mGBA, Dolphin, Eden, BlastEm, ares, Flycast) — guidance only; you choose the
-actual `.exe` once per system.
+actual `.exe` once per system. The complete list of accepted
+emulators, Android and PC, is in
+[docs/emulators.md](../docs/emulators.md).
 
 `detect.js` (pure logic, no Electron, testable outside the app) scans the
 chosen folder and subfolders: a unique extension decides alone; a shared

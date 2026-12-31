@@ -1,0 +1,137 @@
+# Emulators accepted by M.A.R.K
+
+This is the complete list of emulators and PC-game launchers that
+M.A.R.K recognizes or accepts, taken from the app catalogs
+(`android/src/com/danilo/starkgamehub/Catalog.java` and `pc/catalog.js`).
+If a name is not here, M.A.R.K does not specifically recognize it —
+although both versions still let you point a system at an emulator of
+your own choice (see "Any other emulator" below).
+
+M.A.R.K provides **no ROMs, BIOS files, keys or firmware**, and it does
+not download emulators. You bring your own games and install the
+emulators yourself; M.A.R.K only organizes the library and launches
+each game in the emulator you have.
+
+## Android (Mark 25) — 20 systems
+
+Launching prefers a **dedicated emulator** for the system when one is
+installed, then **RetroArch** with the listed core, then a message
+saying what to install. RetroArch itself is recognized in its three
+Android packages: RetroArch, RetroArch 64 and RetroArch 32.
+
+"Also recognized by name" means M.A.R.K matches an unlisted fork or
+variant when its app label or package name contains that keyword, and
+launches it the same way as the listed emulator. It is a heuristic,
+not a guarantee that every fork works.
+
+| System | Dedicated emulators recognized | Also recognized by name (heuristic) | RetroArch core (fallback) |
+|---|---|---|---|
+| PSP | PPSSPP, PPSSPP Gold, PPSSPP Legacy | `ppsspp` | PPSSPP (`ppsspp`) |
+| PS Vita | Vita3K, EmuCoreV (Vita3K fork) | `vita3k`, `emucorev` | — none |
+| PS2 | AetherSX2 / NetherSX2, NetherSX2, NetherSX2 (Turnip), AetherSX2 (custom), ARMSX2 (including its debug build), Play!, DamonPS2 | `armsx2`, `aethersx2`, `nethersx2`, `damonps2`, `pcsx2` | — none (RetroArch's PS2 core is x86_64-only) |
+| PS1 | DuckStation, ePSXe | `duckstation`, `epsxe`, `fpse` (FPse) | PCSX ReARMed (`pcsx_rearmed`) |
+| Nintendo 3DS | Azahar, Lime3DS, Citra, Citra MMJ, Mandarine | `azahar`, `citra`, `lime3ds`, `mandarine`, `borked3ds`, `panda3ds` | Citra (`citra`) |
+| Nintendo DS | melonDS, DraStic | `melonds`, `drastic` | melonDS DS (`melondsds`) |
+| Game Boy Advance | My Boy!, My Boy! Free, Pizza Boy GBA Pro, Pizza Boy GBA, GBA.emu | `pizzaboygba`, `gba.emu`, `myboy`, `my boy` | mGBA (`mgba`) |
+| Game Boy Color | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu | `myoldboy`, `oldboy`, `gbc.emu` | Gambatte (`gambatte`) |
+| Game Boy | My OldBoy!, My OldBoy! Free, Pizza Boy GBC, GBC.emu | `myoldboy`, `oldboy`, `gbc.emu` | Gambatte (`gambatte`) |
+| SNES | Snes9x EX+ | `snes9x` | Snes9x (`snes9x`) |
+| NES | NES.emu | `nes.emu`, `nesemu` | FCEUmm (`fceumm`) |
+| Nintendo 64 | M64Plus FZ, Mupen64Plus AE | `mupen64`, `m64plus` | Mupen64Plus-Next (`mupen64plus_next`) |
+| GameCube | Dolphin, Dolphin MMJR, Dolphin MMJR2 | `dolphin` | — none |
+| Wii | Dolphin, Dolphin MMJR, Dolphin MMJR2 | `dolphin` | — none |
+| Nintendo Switch | Eden, Eden Nightly, Eden Extended, Eden Legacy, Sudachi, Yuzu | `eden`, `sudachi`, `yuzu`, `citron` | — none |
+| Mega Drive / Genesis | MD.emu | `md.emu`, `mdemu` | Genesis Plus GX (`genesis_plus_gx`) |
+| Sega 32X | — none confirmed | — | **PicoDrive only** (`picodrive`) |
+| Master System | MD.emu | `md.emu`, `mdemu` | Genesis Plus GX (`genesis_plus_gx`) |
+| Sega Saturn | Yaba Sanshiro 2 Pro, Yaba Sanshiro 2 | `yabasanshiro`, `yabause`, `saturn.emu` | YabaSanshiro (`yabasanshiro`) |
+| Sega Dreamcast | Flycast | `flycast`, `redream` | Flycast (`flycast`) |
+
+Notes:
+
+- **PS3 is not an Android system in M.A.R.K.** A PS3 folder on the
+  phone only produces an explanation and does not enter the library;
+  PS3 is PC-only, through RPCS3 (below).
+- **PS Vita** games must already be installed inside Vita3K (with
+  firmware from your own Vita). M.A.R.K launches the installed game by
+  title ID, read from a `.psvita` file, the file name or the folder;
+  a bare `.vpk`/`.pkg` opens Vita3K so you can install it there first.
+- **Nintendo Switch** is heavy on a phone: Eden and its relatives need
+  keys/firmware from your own Switch, and only light games have a
+  chance on a mid-range phone.
+- **32X** has no dedicated Android emulator in the catalog; the route
+  is RetroArch with the PicoDrive core.
+- If the RetroArch core for a system is not downloaded yet, M.A.R.K
+  warns with the exact core name instead of leaving you on a black
+  screen.
+
+### PC-game launchers on Android
+
+PC games on the phone are launched through one of these host apps,
+which M.A.R.K detects automatically:
+
+| Launcher | How M.A.R.K launches the game |
+|---|---|
+| GameHub (official, GameSir/XiaoJi) | Taps the home-screen shortcut GameHub created for the game, then taps Play inside GameHub (accessibility automation) |
+| GameHub Lite | Direct launch intent (`gamehub.lite.LAUNCH_GAME`) with the Steam/local game ID |
+| GameNative | Direct launch intent (`app.gamenative.LAUNCH_GAME`) with the Steam AppID; Steam games only |
+
+A variant whose label or package name contains `gamehub`, `gamenative`
+or `egggame` is also picked up by heuristic and treated as the
+official GameHub route.
+
+## PC / Windows (v1.4.0) — 21 systems
+
+On PC, M.A.R.K does not hardcode which emulator you must use: for each
+system it **suggests** the emulator below, but you choose the actual
+`.exe` once per system (or on a game's first launch), and any
+emulator executable you pick is accepted. The game file is passed as
+a plain argument, with only two known special cases: Dolphin gets
+`-b -e <file>`, and a PS Vita `.psvita` file becomes
+`Vita3K -r <title ID>`.
+
+| System | Suggested emulator |
+|---|---|
+| PSP | PPSSPP |
+| PS2 | PCSX2 |
+| PS3 | RPCS3 |
+| PS Vita | Vita3K |
+| PS1 | DuckStation |
+| Nintendo 3DS | Azahar |
+| Nintendo DS | melonDS |
+| Nintendo 64 | RMG |
+| SNES | Snes9x |
+| NES | Mesen |
+| Game Boy Advance | mGBA |
+| Game Boy Color | mGBA |
+| Game Boy | mGBA |
+| GameCube | Dolphin |
+| Wii | Dolphin |
+| Nintendo Switch | Eden |
+| Mega Drive / Genesis | BlastEm |
+| Sega 32X | ares |
+| Master System | ares |
+| Sega Saturn | ares |
+| Sega Dreamcast | Flycast |
+
+Notes:
+
+- **PS3 is PC-only**, through RPCS3: extracted game folders
+  (`PS3_GAME/USRDIR/EBOOT.BIN`), `.iso` and `.pkg` are accepted.
+- A `.pkg` is decided by folder: `ps3/` means PS3, `psvita/` means
+  PS Vita, and a loose one asks you in the preview. A PS Vita `.pkg`
+  without a title ID is installed manually inside Vita3K.
+- Nintendo Switch on PC also needs keys/firmware from your own
+  Switch; M.A.R.K never provides them.
+
+## Any other emulator
+
+- **Android:** an emulator that is not listed can still be added
+  manually — you pick the app, the system and the launch mode — so a
+  new fork is never a dead end. You can also pin a different emulator
+  for one specific game.
+- **PC:** any `.exe` you choose for a system is accepted, whether or
+  not it is the suggested one. If it needs special command-line flags
+  beyond the Dolphin and Vita3K cases above, M.A.R.K cannot add them,
+  so prefer an emulator that opens a game file passed as a plain
+  argument.

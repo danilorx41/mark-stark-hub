@@ -6,7 +6,9 @@ Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
-launching works, privacy and limitations.
+launching works, privacy and limitations, and
+[docs/emulators.md](../docs/emulators.md) for the complete list of
+emulators M.A.R.K recognizes or accepts.
 
 ## Universal emulator catalog (v20)
 

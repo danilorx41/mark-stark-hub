@@ -227,34 +227,36 @@ Both versions are driven by a **data-driven catalog** (`Catalog.java` on Android
 
 BIOS/firmware files (`*bios*`, `scph*.bin`, `dc_boot.bin`, `prod.keys`…), companion tracks (the `.bin` next to a same-named `.cue`, `(Track NN)` files) and `bios/` folders never enter the grid.
 
-### Android — 20 systems (v20)
+### Android — 20 systems, PC — 21 systems
 
-| System | Dedicated emulators recognized | RetroArch core (fallback) |
-|---|---|---|
-| PSP | PPSSPP, PPSSPP Gold/Legacy | PPSSPP |
-| PS Vita | Vita3K (installed games launch by title ID, `.psvita` convention) | — none |
-| PS2 | AetherSX2/NetherSX2 and variants, ARMSX2, Play!, DamonPS2 | — none (see limits) |
-| PS1 | DuckStation, ePSXe | PCSX ReARMed |
-| Nintendo 3DS | Azahar, Lime3DS, Citra, Citra MMJ, Mandarine | Citra |
-| Nintendo DS | melonDS, DraStic | melonDS DS |
-| Game Boy Advance | My Boy!, Pizza Boy GBA, GBA.emu | mGBA |
-| Game Boy Color / Game Boy | My OldBoy!, Pizza Boy GBC, GBC.emu | Gambatte |
-| SNES | Snes9x EX+ | Snes9x |
-| NES | NES.emu | FCEUmm |
-| Nintendo 64 | M64Plus FZ, Mupen64Plus AE | Mupen64Plus-Next |
-| GameCube / Wii | Dolphin, Dolphin MMJR/MMJR2 | — none (see limits) |
-| Nintendo Switch | Eden (and Yuzu-lineage forks: Sudachi, Yuzu…) | — none (see limits) |
-| Mega Drive / Genesis | MD.emu | Genesis Plus GX |
-| Sega 32X | — none | **PicoDrive only** |
-| Master System | MD.emu | Genesis Plus GX |
-| Sega Saturn | Yaba Sanshiro 2 (Pro) | YabaSanshiro |
-| Sega Dreamcast | Flycast | Flycast |
+The complete, canonical list of every emulator M.A.R.K recognizes or
+accepts — per system, on Android and PC, including RetroArch cores,
+name/package heuristics for forks, the GameHub/GameHub Lite/GameNative
+PC-game launchers on Android, and the suggested PC emulator for each
+system — lives in **[docs/emulators.md](docs/emulators.md)**.
 
-Launching prefers the system's **dedicated emulator** if installed (each with its own launch mode: `bootPath` for AetherSX2/NetherSX2, `GamePath` for Azahar/Citra, `AutoStartFile` for Dolphin, the EX Plus Alpha family extra, PPSSPP's args…), then **RetroArch with the right core** (the `ROM` + `LIBRETRO` intent), then a message saying what to install. Unknown emulators are also recognized by name/package heuristics, and there is a **manual emulator** option (any app) for future emulators. If the RetroArch core isn't downloaded yet, M.A.R.K warns with the exact core name instead of leaving you on a black screen.
+In short: on Android, launching prefers the system's **dedicated
+emulator** if installed (each with its own launch mode: `bootPath` for
+AetherSX2/NetherSX2, `GamePath` for Azahar/Citra, `AutoStartFile` for
+Dolphin, the EX Plus Alpha family extra, PPSSPP's args…), then
+**RetroArch with the right core** (the `ROM` + `LIBRETRO` intent),
+then a message saying what to install. Unknown emulators are also
+recognized by name/package heuristics, and there is a **manual
+emulator** option (any app) for future emulators. If the RetroArch
+core isn't downloaded yet, M.A.R.K warns with the exact core name
+instead of leaving you on a black screen.
 
-### PC — 21 systems (v1.4.0)
-
-The same 20, plus **PS3 via RPCS3** (extracted game folders, `EBOOT.BIN` or `.iso`). The catalog suggests an emulator per system — PPSSPP, Vita3K, PCSX2, RPCS3, DuckStation, Azahar, melonDS, RMG (N64), Snes9x, Mesen (NES), mGBA, Dolphin (GameCube/Wii), Eden (Switch), BlastEm (Mega Drive), ares (32X/Master System/Saturn), Flycast — but **you** choose the actual `.exe` once per system (or on a game's first launch). The game is passed as a plain argument, with only known, reliable flags: Dolphin gets `-b -e <file>`, a Vita `.psvita` file becomes `Vita3K -r <title ID>`, and RPCS3/Eden get the game path as a plain argument. A `.pkg` is decided by folder (`ps3/` → PS3, `psvita/` → PS Vita, loose → you choose in the preview). Old data keeps working: a hand-written system name that matches the catalog (including "Switch" and "PS Vita") becomes its `systemId`.
+On PC the same 20 systems are joined by **PS3 via RPCS3** (extracted
+game folders, `EBOOT.BIN` or `.iso`). The catalog suggests an emulator
+per system, but **you** choose the actual `.exe` once per system (or
+on a game's first launch), and any emulator executable you pick is
+accepted. The game is passed as a plain argument, with only known,
+reliable flags: Dolphin gets `-b -e <file>`, a Vita `.psvita` file
+becomes `Vita3K -r <title ID>`, and RPCS3/Eden get the game path as a
+plain argument. A `.pkg` is decided by folder (`ps3/` → PS3,
+`psvita/` → PS Vita, loose → you choose in the preview). Old data
+keeps working: a hand-written system name that matches the catalog
+(including "Switch" and "PS Vita") becomes its `systemId`.
 
 ### Honest limits of the catalog
 
