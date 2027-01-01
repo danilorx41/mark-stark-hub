@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 37 (versionCode 37)
+- Package: `com.danilo.starkgamehub` · Mark 38 (versionCode 38)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -392,3 +392,26 @@ or branding):
   launch, automatic return, the GameHub loading screen,
   restricted-settings warnings, console mode and the animated
   opening.
+
+## Mark 38 — layout switching moves into Settings
+
+- The **"▦ Pastas de consoles"** / **"▦ Todos os jogos"** pill is
+  removed from the main screen; nothing sits over the covers any
+  more. Switching between console folders, grid and the horizontal
+  row happens only in **⚙ Settings → "Personalização"**, and
+  choosing a layout resets to the top level (no open folder, no
+  filter, no search) so the new menu opens clean. Back from inside
+  a console folder still returns to the folder menu.
+- Personalization polished: each layout preview has its own look
+  (colored console cards with system tags, a toned cover grid, the
+  horizontal row with its glowing selection), the card in use gets
+  a filled **"✓ usando"** badge and a soft elevation, a short hint
+  says layout switching lives only there, and the settings tabs
+  fit better in portrait.
+- The cover grid breathes a little more (spacing and bottom
+  padding) and game names get cleaner line spacing.
+- Everything else stays: horizontal row with controller support,
+  console folders with emulator install, Dreamcast grouping,
+  search/favorites/recents, near-instant launch, automatic return,
+  the GameHub loading screen, restricted-settings warnings,
+  console mode and the animated opening.

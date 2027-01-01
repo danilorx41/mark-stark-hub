@@ -262,7 +262,6 @@ public class MainActivity extends Activity {
     private HorizontalScrollView hubFolderScroll;
     private LinearLayout hubFolderRow;
     private TextView hubFolderTitle;
-    private TextView hubFoldersButton;
     private String selectedFolderKey = null;
     // Mark 36: visual de console portátil — destaque (hero) do
     // selecionado, relógio discreto e botões de vidro nos cantos.
@@ -1182,9 +1181,9 @@ public class MainActivity extends Activity {
         hubGrid = new GridView(this);
         hubColumns = computeColumns();
         hubGrid.setNumColumns(hubColumns);
-        hubGrid.setHorizontalSpacing(dp(16));
-        hubGrid.setVerticalSpacing(dp(16));
-        hubGrid.setPadding(dp(20), dp(150), dp(20), dp(84));
+        hubGrid.setHorizontalSpacing(dp(18));
+        hubGrid.setVerticalSpacing(dp(18));
+        hubGrid.setPadding(dp(20), dp(150), dp(20), dp(78));
         hubGrid.setClipToPadding(false);
         // Foco de controle/teclado: contorno luminoso ao redor da capa.
         hubGrid.setSelector(roundedStroke(Color.TRANSPARENT, ACCENT, 20, 2));
@@ -1386,40 +1385,9 @@ public class MainActivity extends Activity {
         });
         root.addView(hubGameScroll, gameScrollLp);
 
-        // Botão sempre visível na tela principal: ninguém precisa
-        // caçar a opção em Configurações para achar as pastas.
-        hubFoldersButton = glassButton("\u25a6 Pastas de consoles", 13);
-        hubFoldersButton.setPadding(dp(16), dp(10), dp(16), dp(10));
-        FrameLayout.LayoutParams foldersLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44),
-                Gravity.BOTTOM | Gravity.START);
-        foldersLp.setMargins(dp(16), 0, 0, dp(16));
-        hubFoldersButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (isFolderRoot()) {
-                    String last = prefs.getString(
-                            "last_game_layout", LAYOUT_GRID);
-                    setHomeLayout(LAYOUT_ROW.equals(last)
-                            ? LAYOUT_ROW : LAYOUT_GRID);
-                    openFolder = null;
-                    filter = FILTER_ALL;
-                } else {
-                    setHomeLayout(LAYOUT_FOLDERS);
-                    openFolder = null;
-                    filter = FILTER_ALL;
-                    hubQuery = "";
-                    if (hubSearchField != null) {
-                        hubSearchField.setText("");
-                    }
-                    if (hubSearchBar != null) {
-                        hubSearchBar.setVisibility(View.GONE);
-                    }
-                    hideKeyboard();
-                }
-                refreshHubGrid();
-            }
-        });
-        root.addView(hubFoldersButton, foldersLp);
+        // Mark 38: sem pílula sobre as capas. A troca de layout
+        // (pastas/grade/horizontal) fica só na engrenagem,
+        // em Configurações -> Personalização.
 
         // A bolinha: pequena, no canto inferior, abre o menu com tudo.
         TextView ball = glassButton("≡", 19);
@@ -1746,7 +1714,7 @@ public class MainActivity extends Activity {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(14), 0, dp(8), 0);
         titles.addView(text("Configurações", 24, TEXT, true));
-        titles.addView(text("M.A.R.K · Mark 37", 12, MUTED, false));
+        titles.addView(text("M.A.R.K · Mark 38", 12, MUTED, false));
         header.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView gear = text("\u2699", 24, MUTED, false);
@@ -1765,7 +1733,7 @@ public class MainActivity extends Activity {
             TextView chip = text(name, 13,
                     selected ? ACCENT_DARK : TEXT, true);
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(14), dp(9), dp(14), dp(9));
+            chip.setPadding(dp(12), dp(9), dp(12), dp(9));
             chip.setBackground(selected
                     ? rounded(ACCENT, 0, 20)
                     : roundedStroke(Color.argb(165, 24, 26, 32),
@@ -1888,49 +1856,92 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    /** Miniatura desenhada do layout (prévia simples, sem imagem). */
+    /** Miniatura desenhada do layout (Mark 38: cada prévia com
+     *  cara própria — pastas coloridas por console, grade de capas
+     *  e fileira com o selecionado em destaque). */
     private View layoutPreview(String layout) {
         LinearLayout preview = new LinearLayout(this);
         preview.setGravity(Gravity.CENTER);
-        preview.setPadding(dp(10), dp(10), dp(10), dp(10));
-        preview.setBackground(rounded(Color.argb(190, 15, 16, 20),
-                Color.argb(40, 199, 204, 214), 16));
+        preview.setPadding(dp(12), dp(10), dp(12), dp(10));
+        preview.setBackground(gradient(Color.argb(215, 24, 26, 33),
+                Color.argb(215, 12, 13, 17), 16));
         if (LAYOUT_GRID.equals(layout)) {
             preview.setOrientation(LinearLayout.VERTICAL);
+            int[][] tones = {
+                    {0xFF31556B, 0xFF1D3342}, {0xFF5B3A5E, 0xFF38243B},
+                    {0xFF6B4A2F, 0xFF42301E}, {0xFF2F5D4A, 0xFF1E3B2F},
+                    {0xFF4A4F5E, 0xFF2E323D}, {0xFF63424A, 0xFF3E2A30}};
+            int k = 0;
             for (int r = 0; r < 2; r++) {
                 LinearLayout line = new LinearLayout(this);
                 line.setOrientation(LinearLayout.HORIZONTAL);
                 line.setGravity(Gravity.CENTER);
                 for (int c = 0; c < 3; c++) {
                     View block = new View(this);
-                    block.setBackground(rounded(
-                            Color.parseColor("#3A3E49"), 0, 6));
+                    block.setBackground(gradient(tones[k][0],
+                            tones[k][1], 7));
+                    k++;
                     LinearLayout.LayoutParams blp =
-                            new LinearLayout.LayoutParams(dp(26), dp(26));
+                            new LinearLayout.LayoutParams(dp(30), dp(30));
                     blp.setMargins(dp(3), dp(3), dp(3), dp(3));
                     line.addView(block, blp);
                 }
                 preview.addView(line);
             }
+        } else if (LAYOUT_FOLDERS.equals(layout)) {
+            preview.setOrientation(LinearLayout.HORIZONTAL);
+            int[][] tones = {
+                    {0xFF1F7A8C, 0xFF123F4A}, {0xFF7C4DBD, 0xFF452A6E},
+                    {0xFFD97B29, 0xFF7A4315}};
+            String[] tags = {"PS2", "GBA", "N64"};
+            for (int i = 0; i < 3; i++) {
+                boolean middle = i == 1;
+                LinearLayout block = new LinearLayout(this);
+                block.setOrientation(LinearLayout.VERTICAL);
+                block.setGravity(Gravity.CENTER);
+                block.setBackground(gradient(tones[i][0], tones[i][1], 10));
+                if (middle) {
+                    block.setBackground(roundedStroke(tones[i][0],
+                            ACCENT, 10, 2));
+                }
+                TextView tag = text(tags[i], 10, TEXT, true);
+                tag.setGravity(Gravity.CENTER);
+                block.addView(tag);
+                View bar = new View(this);
+                bar.setBackground(rounded(Color.argb(150, 255, 255, 255),
+                        0, 3));
+                LinearLayout.LayoutParams barLp =
+                        new LinearLayout.LayoutParams(dp(18), dp(4));
+                barLp.setMargins(0, dp(6), 0, 0);
+                barLp.gravity = Gravity.CENTER_HORIZONTAL;
+                block.addView(bar, barLp);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        dp(middle ? 40 : 34), dp(middle ? 62 : 52));
+                blp.setMargins(dp(4), 0, dp(4), 0);
+                blp.gravity = Gravity.CENTER_VERTICAL;
+                preview.addView(block, blp);
+            }
         } else {
             preview.setOrientation(LinearLayout.HORIZONTAL);
-            int blocks = LAYOUT_ROW.equals(layout) ? 4 : 3;
-            for (int i = 0; i < blocks; i++) {
-                boolean middle = i == 1;
+            int[][] tones = {
+                    {0xFF2E323D, 0xFF1B1E25}, {0xFF8A93A6, 0xFF4A4F5E},
+                    {0xFF3A3E49, 0xFF22252D}, {0xFF2E323D, 0xFF1B1E25}};
+            for (int i = 0; i < 4; i++) {
+                boolean selected = i == 1;
                 View block = new View(this);
-                block.setBackground(middle
-                        ? roundedStroke(Color.parseColor("#4A4F5E"),
-                                ACCENT, 8, 2)
-                        : rounded(Color.parseColor("#2E323D"), 0, 8));
+                block.setBackground(selected
+                        ? roundedStroke(tones[i][0], ACCENT, 9, 2)
+                        : gradient(tones[i][0], tones[i][1], 9));
+                block.setAlpha(selected ? 1f : 0.75f);
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                        dp(middle ? 34 : 28), dp(middle ? 58 : 48));
+                        dp(selected ? 38 : 30), dp(selected ? 64 : 50));
                 blp.setMargins(dp(4), 0, dp(4), 0);
                 blp.gravity = Gravity.CENTER_VERTICAL;
                 preview.addView(block, blp);
             }
         }
         preview.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(82)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
         return preview;
     }
 
@@ -1946,6 +1957,7 @@ public class MainActivity extends Activity {
         final android.graphics.drawable.Drawable focused =
                 roundedStroke(Color.argb(245, 44, 47, 58), ACCENT, 22, 2);
         card.setBackground(normal);
+        card.setElevation(dp(selected ? 6 : 2));
         card.setFocusable(true);
         card.setClickable(true);
         card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
@@ -1962,7 +1974,10 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (selected) {
-            titleRow.addView(text("\u2713 usando", 12, ACCENT, true));
+            TextView using = text("\u2713 usando", 11, ACCENT_DARK, true);
+            using.setPadding(dp(9), dp(3), dp(9), dp(3));
+            using.setBackground(rounded(ACCENT, 0, 12));
+            titleRow.addView(using);
         }
         card.addView(titleRow);
         TextView descView = text(desc, 12, MUTED, false);
@@ -1971,10 +1986,9 @@ public class MainActivity extends Activity {
         card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 setHomeLayout(layout);
-                if (LAYOUT_FOLDERS.equals(layout)) {
-                    openFolder = null;
-                    filter = FILTER_ALL;
-                }
+                openFolder = null;
+                filter = FILTER_ALL;
+                hubQuery = "";
                 toast("Layout " + layoutLabel(layout)
                         + " ligado, senhor Stark.");
                 showSettingsScreen("Personalização");
@@ -1985,6 +1999,12 @@ public class MainActivity extends Activity {
 
     private void buildSettingsPersonalization(LinearLayout body) {
         body.addView(settingsSection("LAYOUT DO MENU"));
+        TextView layoutHint = text("A troca de menu fica só aqui: "
+                + "pastas de consoles, grade ou horizontal. "
+                + "A tela principal fica limpa, só com os jogos.",
+                12, MUTED, false);
+        layoutHint.setPadding(dp(2), 0, dp(2), dp(10));
+        body.addView(layoutHint);
         LinearLayout cards = new LinearLayout(this);
         boolean land = isLandscape();
         cards.setOrientation(land
@@ -2230,7 +2250,7 @@ public class MainActivity extends Activity {
             }
         }));
         int count = groupedRepresentatives().size();
-        body.addView(menuRow("\uD83C\uDFAE", "M.A.R.K · Mark 37",
+        body.addView(menuRow("\uD83C\uDFAE", "M.A.R.K · Mark 38",
                 gamesCountText(count) + " na biblioteca · "
                         + "20 sistemas no Android", "",
                 null));
@@ -2694,8 +2714,8 @@ public class MainActivity extends Activity {
                 .putBoolean("console_folders",
                         LAYOUT_FOLDERS.equals(layout));
         if (LAYOUT_GRID.equals(layout) || LAYOUT_ROW.equals(layout)) {
-            // O botão "Todos os jogos" volta para o layout de jogos
-            // que ele estava usando (grade ou horizontal).
+            // Guarda o último layout de jogos usado (grade ou
+            // horizontal); a troca em si é na Personalização.
             editor.putString("last_game_layout", layout);
         }
         editor.apply();
@@ -3430,11 +3450,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (hubFoldersButton != null) {
-            hubFoldersButton.setText(isFolderRoot()
-                    ? "\u25a6 Todos os jogos"
-                    : "\u25a6 Pastas de consoles");
-        }
         if (isFolderRoot()) {
             adjustHeroTop(false);
             final List<FolderEntry> folders = folderEntries();
@@ -3496,7 +3511,7 @@ public class MainActivity extends Activity {
         hubGrid.setPadding(dp(20),
                 dp(isLandscape() ? 122 : 134)
                         + (openFolder != null ? dp(52) : 0),
-                dp(20), dp(84));
+                dp(20), dp(78));
         final List<Item> list = hubItems();
         if (hubQuery != null && !hubQuery.trim().isEmpty()) {
             setHero("Busca", gamesCountText(list.size())
@@ -3855,6 +3870,7 @@ public class MainActivity extends Activity {
             TextView name = text(it.name,
                     fixedHeightDp > 0 ? 16 : 13, TEXT, true);
             name.setMaxLines(2);
+            name.setLineSpacing(0f, 1.05f);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(dp(12), dp(6), dp(12), dp(10));
             name.setShadowLayer(dp(3), 0, dp(1), Color.BLACK);
