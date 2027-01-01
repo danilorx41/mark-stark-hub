@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 35 (versionCode 35)
+- Package: `com.danilo.starkgamehub` · Mark 36 (versionCode 36)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -325,3 +325,35 @@ first ROM is added:
 Console folders, Dreamcast multi-part grouping, near-instant entry,
 automatic return, the GameHub loading screen and the
 restricted-settings warning are unchanged.
+
+## Mark 36 — handheld-console look
+
+A visual redesign, simpler and prettier, in the spirit of a handheld
+console home screen (general inspiration only — no copied art, logos
+or branding):
+
+- Deep dark background with a soft diagonal gradient, a subtle cool
+  glow behind the highlight and a gentle vignette; the existing
+  background skins still work over the same base.
+- The selected console or game is named large at the top with one
+  quiet line under it (game count, emulator state, or "tap to play,
+  long-press for options"). A minimal top bar carries only the
+  M.A.R.K wordmark, a discreet clock and a small glass search button.
+- Console folders are a horizontal row of large rounded cards with a
+  gradient color block per console; the selected card is bigger with
+  a glowing outline. Emulator install from Mark 35 stays, discreetly:
+  an install pill only when no emulator is installed, otherwise a
+  small "✓ <emulator>" line that opens the emulator list.
+- Inside a console (and in All games / Favorites / Recents / search)
+  the grid is spacious — 2–3 columns in portrait, 4–5 in landscape —
+  and the cover art is the whole card, with the name over a soft
+  shade at the foot and a small system badge. Landscape reads like a
+  handheld console.
+- Controller/keyboard focus is visible everywhere: glowing outline
+  on the focused cover, and folder-row focus updates the selection
+  and the big title in place instead of rebuilding the screen (which
+  used to drop focus).
+- Visual only: grouping, search/favorites/recents, launch speed,
+  automatic return, the GameHub loading screen, restricted-settings
+  warnings, console mode, covers and the animated opening are
+  unchanged.

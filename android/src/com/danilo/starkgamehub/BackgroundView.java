@@ -15,8 +15,8 @@ import android.view.View;
 import java.util.Random;
 
 /**
- * Hub background: dark gray skins, drawn by hand (no third-party
- * images). Light animations, paused when the screen is not visible.
+ * Fundo do Hub: skins escuras em cinza, desenhadas à mão (sem imagens de
+ * terceiros). Animações leves, pausadas quando a tela não está visível.
  */
 class BackgroundView extends View {
 
@@ -37,7 +37,7 @@ class BackgroundView extends View {
     private final Rect srcRect = new Rect();
     private final Rect dstRect = new Rect();
 
-    // Deterministic particles (fixed positions, drifting slowly upward).
+    // Partículas determinísticas (posições fixas, sobem devagar).
     private static final int PARTICLES = 70;
     private final float[] px = new float[PARTICLES];
     private final float[] py = new float[PARTICLES];
@@ -50,7 +50,7 @@ class BackgroundView extends View {
         for (int i = 0; i < PARTICLES; i++) {
             px[i] = rnd.nextFloat();
             py[i] = rnd.nextFloat();
-            ps[i] = 0.008f + rnd.nextFloat() * 0.02f; // fraction of the height per second
+            ps[i] = 0.008f + rnd.nextFloat() * 0.02f; // fração da altura por segundo
             pr[i] = 1.2f + rnd.nextFloat() * 2.4f;
         }
     }
@@ -107,9 +107,24 @@ class BackgroundView extends View {
         if (w == 0 || h == 0) return;
         float t = (System.currentTimeMillis() - startTime) / 1000f;
 
-        // Graphite base
-        paint.setShader(new LinearGradient(0, 0, 0, h,
-                Color.parseColor("#17181B"), Color.parseColor("#0C0D0F"),
+        // Base grafite profunda (Mark 36): gradiente diagonal com
+        // brilho frio no canto, como tela de console portátil.
+        paint.setShader(new LinearGradient(0, 0, w, h,
+                Color.parseColor("#1B1E26"), Color.parseColor("#0A0B0E"),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        // Brilho principal, bem sutil, atrás do destaque.
+        paint.setShader(new RadialGradient(w * 0.22f, -h * 0.18f,
+                Math.max(w, h) * 0.85f,
+                Color.argb(52, 148, 175, 220), Color.TRANSPARENT,
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        // Segundo brilho quente, quase invisível, no canto oposto.
+        paint.setShader(new RadialGradient(w * 1.05f, h * 1.1f,
+                Math.max(w, h) * 0.7f,
+                Color.argb(26, 220, 190, 150), Color.TRANSPARENT,
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h, paint);
         paint.setShader(null);
@@ -117,7 +132,7 @@ class BackgroundView extends View {
         boolean custom = SKIN_CUSTOM.equals(skin) || SKIN_CUSTOM_PARTICLES.equals(skin);
         if (custom && customBitmap != null && !customBitmap.isRecycled()) {
             drawBitmapCover(canvas, customBitmap, w, h);
-            // Dark veil so the text stays readable
+            // Véu escuro para o texto continuar legível
             paint.setColor(Color.argb(150, 8, 9, 11));
             canvas.drawRect(0, 0, w, h, paint);
         }
@@ -130,14 +145,15 @@ class BackgroundView extends View {
             drawGrid(canvas, w, h, t);
         } else if (SKIN_AURORA.equals(skin)) {
             drawAurora(canvas, w, h, t);
-        } else if (SKIN_GRAPHITE.equals(skin)) {
-            // Subtle glow at the top
-            paint.setShader(new RadialGradient(w * 0.5f, -h * 0.25f, h * 0.9f,
-                    Color.argb(46, 148, 163, 184), Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(null);
         }
+
+        // Vinheta suave nas bordas: o centro (jogos) fica em foco.
+        paint.setShader(new RadialGradient(w * 0.5f, h * 0.46f,
+                Math.max(w, h) * 0.78f,
+                Color.TRANSPARENT, Color.argb(120, 0, 0, 0),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
 
         if (isAnimated() && running && isShown()) {
             postInvalidateDelayed(40L);
