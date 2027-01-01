@@ -112,7 +112,11 @@ Notes:
 
 Every console card in the folder menu shows whether an emulator for
 that console is installed (*"✓ <name>"*) or not (*"Sem emulador
-ainda"*), and all 20 consoles appear even with no games yet. The
+ainda"*). Since Mark 39 the folder menu only shows consoles you
+have games for; to install an emulator for a console with no games
+yet, open the "Emuladores" screen (round button or ⚙ Settings →
+"Biblioteca") and tap "⬇ Instalar emulador de um console", which
+lists every console. The
 **"⬇ Instalar emulador"** button on a card with no emulator opens
 the recommended free emulator's Play Store listing — or its
 official page where there is no Play Store listing: aGBA

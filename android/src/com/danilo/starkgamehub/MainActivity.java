@@ -715,11 +715,10 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (!onPickerScreen && hubGrid != null) {
-            int first = hubGrid.getFirstVisiblePosition();
-            hubColumns = computeColumns();
-            hubGrid.setNumColumns(hubColumns);
-            refreshHubGrid();
-            hubGrid.setSelection(first);
+            // Mark 39: girar reconstrói a tela com as medidas da nova
+            // orientação. Só trocar colunas mantinha margens do retrato
+            // na paisagem e cortava os cartões (print do Danilo).
+            showHub();
         } else if (settingsVisible) {
             showSettingsScreen(settingsTab);
         }
@@ -733,9 +732,10 @@ public class MainActivity extends Activity {
             widthDp = Math.round(getResources().getDisplayMetrics().widthPixels
                     / getResources().getDisplayMetrics().density);
         }
-        int cols = Math.round(widthDp / 148f);
+        boolean land = isLandscape();
+        int cols = Math.round(widthDp / (land ? 132f : 148f));
         if (cols < 2) cols = 2;
-        if (cols > 5) cols = 5;
+        if (cols > (land ? 6 : 5)) cols = land ? 6 : 5;
         return cols;
     }
 
@@ -1148,20 +1148,41 @@ public class MainActivity extends Activity {
         if (hubClock != null) hubClock.setText(clockText());
     }
 
+    // Mark 39: medidas por orientação, calculadas para caber na
+    // altura real (S20 FE paisagem ~360dp). Título, subtítulo e
+    // conteúdo têm faixas próprias, sem sobrepor nem cortar.
+    private int heroTitleTopDp(boolean chipsVisible) {
+        if (isLandscape()) return chipsVisible ? 76 : 40;
+        return chipsVisible ? 98 : 52;
+    }
+
+    private int heroSubTopDp(boolean chipsVisible) {
+        if (isLandscape()) return chipsVisible ? 102 : 68;
+        return chipsVisible ? 142 : 96;
+    }
+
+    private int contentTopDp(boolean chipsVisible) {
+        if (isLandscape()) return chipsVisible ? 124 : 92;
+        return chipsVisible ? 174 : 128;
+    }
+
+    private int contentBottomDp() {
+        // Espaço para ⚙/≡ (44dp + margem 16) sem cobrir o conteúdo.
+        return isLandscape() ? 64 : 76;
+    }
+
     /** Hero desce quando os chips (voltar/emuladores) estão na tela. */
     private void adjustHeroTop(boolean chipsVisible) {
-        boolean land = isLandscape();
         if (hubFolderTitle != null) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
                     hubFolderTitle.getLayoutParams();
-            lp.topMargin = dp(chipsVisible ? (land ? 100 : 104) : 52);
+            lp.topMargin = dp(heroTitleTopDp(chipsVisible));
             hubFolderTitle.setLayoutParams(lp);
         }
         if (hubHeroSub != null) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
                     hubHeroSub.getLayoutParams();
-            lp.topMargin = dp(chipsVisible ? (land ? 134 : 148)
-                    : (land ? 88 : 96));
+            lp.topMargin = dp(heroSubTopDp(chipsVisible));
             hubHeroSub.setLayoutParams(lp);
         }
     }
@@ -1181,9 +1202,10 @@ public class MainActivity extends Activity {
         hubGrid = new GridView(this);
         hubColumns = computeColumns();
         hubGrid.setNumColumns(hubColumns);
-        hubGrid.setHorizontalSpacing(dp(18));
-        hubGrid.setVerticalSpacing(dp(18));
-        hubGrid.setPadding(dp(20), dp(150), dp(20), dp(78));
+        hubGrid.setHorizontalSpacing(dp(isLandscape() ? 14 : 18));
+        hubGrid.setVerticalSpacing(dp(isLandscape() ? 14 : 18));
+        hubGrid.setPadding(dp(20), dp(contentTopDp(false)), dp(20),
+                dp(contentBottomDp() + 16));
         hubGrid.setClipToPadding(false);
         // Foco de controle/teclado: contorno luminoso ao redor da capa.
         hubGrid.setSelector(roundedStroke(Color.TRANSPARENT, ACCENT, 20, 2));
@@ -1236,7 +1258,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-        chipLp.setMargins(dp(20), dp(58), 0, 0);
+        chipLp.setMargins(dp(20), dp(isLandscape() ? 40 : 56), 0, 0);
         hubFolderChip.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 openFolder = null;
@@ -1258,7 +1280,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams emuChipLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        emuChipLp.setMargins(0, dp(58), dp(20), 0);
+        emuChipLp.setMargins(0, dp(isLandscape() ? 40 : 56), dp(20), 0);
         hubEmuChip.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (openFolder != null) {
@@ -1274,7 +1296,7 @@ public class MainActivity extends Activity {
         // selecionado maior e em destaque, rolagem lateral.
         // Mark 36: destaque do selecionado, grande e limpo, como
         // console portátil. O nome muda com a seleção/foco.
-        hubFolderTitle = text("M.A.R.K", isLandscape() ? 26 : 32,
+        hubFolderTitle = text("M.A.R.K", isLandscape() ? 22 : 32,
                 TEXT, true);
         hubFolderTitle.setMaxLines(1);
         hubFolderTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -1282,7 +1304,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        titleLp.setMargins(dp(20), dp(52), dp(20), 0);
+        titleLp.setMargins(dp(20), dp(heroTitleTopDp(false)), dp(20), 0);
         root.addView(hubFolderTitle, titleLp);
         hubHeroSub = text("", 13, MUTED, false);
         hubHeroSub.setMaxLines(1);
@@ -1291,7 +1313,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        subLp.setMargins(dp(20), dp(isLandscape() ? 88 : 96), dp(20), 0);
+        subLp.setMargins(dp(20), dp(heroSubTopDp(false)), dp(20), 0);
         root.addView(hubHeroSub, subLp);
 
         // Barra superior mínima: marca à esquerda, relógio e busca
@@ -1324,7 +1346,7 @@ public class MainActivity extends Activity {
         hubFolderRow = new LinearLayout(this);
         hubFolderRow.setOrientation(LinearLayout.HORIZONTAL);
         hubFolderRow.setGravity(Gravity.CENTER_VERTICAL);
-        hubFolderRow.setPadding(dp(20), dp(16), dp(20), dp(16));
+        hubFolderRow.setPadding(dp(20), dp(8), dp(20), dp(8));
         hubFolderRow.setClipToPadding(false);
         hubFolderScroll = new HorizontalScrollView(this);
         hubFolderScroll.setHorizontalScrollBarEnabled(false);
@@ -1336,7 +1358,8 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams scrollLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        scrollLp.setMargins(0, dp(isLandscape() ? 116 : 128), 0, dp(76));
+        scrollLp.setMargins(0, dp(contentTopDp(false)), 0,
+                dp(contentBottomDp()));
         hubFolderScroll.setVisibility(View.GONE);
         root.addView(hubFolderScroll, scrollLp);
 
@@ -1346,7 +1369,7 @@ public class MainActivity extends Activity {
         hubGameRow = new LinearLayout(this);
         hubGameRow.setOrientation(LinearLayout.HORIZONTAL);
         hubGameRow.setGravity(Gravity.CENTER_VERTICAL);
-        hubGameRow.setPadding(dp(20), dp(18), dp(20), dp(18));
+        hubGameRow.setPadding(dp(20), dp(8), dp(20), dp(8));
         hubGameRow.setClipToPadding(false);
         hubGameScroll = new HorizontalScrollView(this);
         hubGameScroll.setHorizontalScrollBarEnabled(false);
@@ -1359,8 +1382,8 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams gameScrollLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        gameScrollLp.setMargins(0, dp(isLandscape() ? 112 : 126),
-                0, dp(76));
+        gameScrollLp.setMargins(0, dp(contentTopDp(false)),
+                0, dp(contentBottomDp()));
         hubGameScroll.setVisibility(View.GONE);
         hubGameScroll.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -2487,6 +2510,29 @@ public class MainActivity extends Activity {
             }
             if (relevant) systems.add(def.id);
         }
+        // Mark 39: instalar emulador de qualquer console (inclusive
+        // sem jogo ainda) fica aqui, já que o menu de pastas só
+        // mostra consoles com jogos.
+        LinearLayout installRow = new LinearLayout(this);
+        installRow.setOrientation(LinearLayout.HORIZONTAL);
+        installRow.setGravity(Gravity.CENTER_VERTICAL);
+        installRow.setPadding(dp(12), dp(12), dp(12), dp(12));
+        installRow.setBackground(rounded(Color.argb(215, 27, 28, 32),
+                ACCENT, 16));
+        LinearLayout.LayoutParams installLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        installLp.setMargins(0, 0, 0, dp(10));
+        installRow.setLayoutParams(installLp);
+        installRow.addView(text("⬇  Instalar emulador de um console",
+                15, TEXT, true));
+        installRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showInstallConsolePicker();
+            }
+        });
+        listBox.addView(installRow);
         if (systems.isEmpty()) {
             TextView none = text("Nenhum emulador detectado ainda. "
                     + "Adicione um manualmente abaixo, ou escaneie uma "
@@ -3012,15 +3058,16 @@ public class MainActivity extends Activity {
             entry.color = Color.parseColor("#0F766E");
             out.add(entry);
         }
-        // Mark 35: todos os consoles do catálogo aparecem no menu,
-        // mesmo sem jogo ainda — é da pasta que se instala o
-        // emulador daquele console.
+        // Mark 39: só consoles em que ele tem jogos. Pasta vazia
+        // (0 jogos) polui o menu — instalar emulador de console sem
+        // jogo continua na tela Emuladores (menu/configurações).
         for (Catalog.SysDef def : Catalog.all()) {
             Integer count = counts.get(def.id);
+            if (count == null || count.intValue() <= 0) continue;
             FolderEntry entry = new FolderEntry();
             entry.key = def.id; entry.label = def.full;
             entry.shortLabel = def.display;
-            entry.count = count == null ? 0 : count;
+            entry.count = count.intValue();
             entry.color = folderColor(def.id);
             out.add(entry);
         }
@@ -3099,6 +3146,28 @@ public class MainActivity extends Activity {
      * recomendado gratuito em destaque, ✓ no instalado (tocar vira o
      * padrão/troca), "Instalar" nos outros leva à loja/página oficial.
      */
+    /** Escolher o console para instalar emulador (Mark 39). */
+    private void showInstallConsolePicker() {
+        final List<Catalog.SysDef> defs = Catalog.all();
+        String[] labels = new String[defs.size()];
+        for (int i = 0; i < defs.size(); i++) {
+            Emu emu = effectiveEmulator(defs.get(i).id);
+            labels[i] = defs.get(i).full
+                    + (emu != null ? "  ·  ✓ " + emu.label
+                            : "  ·  sem emulador");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Instalar emulador de qual console?")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showEmulatorInstallDialog(defs.get(which).id);
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
+    }
+
     private void showEmulatorInstallDialog(final String system) {
         Catalog.SysDef def = Catalog.byId(system);
         if (def == null) return;
@@ -3199,9 +3268,22 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setTag(entry.key);
-        int width = selected ? dp(land ? 196 : 204) : dp(land ? 168 : 172);
-        int height = selected ? dp(land ? 252 : 316) : dp(land ? 224 : 284);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        // Mark 39: cartão dimensionado pela altura disponível entre
+        // o destaque e os botões, já reservando a escala do
+        // selecionado — nada cortado em cima/embaixo na paisagem.
+        int screenH = getResources().getConfiguration().screenHeightDp;
+        int avail = screenH > 0
+                ? screenH - contentTopDp(false) - contentBottomDp() - 16
+                : (land ? 184 : 560);
+        int selH = Math.max(132, Math.min(land ? 196 : 316,
+                Math.round(avail / 1.04f)));
+        int heightDp = selected ? selH : Math.round(selH * 0.93f);
+        int widthDp = Math.round(heightDp * (land ? 0.84f : 0.65f));
+        if (!land && widthDp > 204) widthDp = selected ? 204 : 188;
+        int width = dp(widthDp);
+        int height = dp(heightDp);
+        int pad = land ? 10 : 14;
+        card.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
         card.setBackground(selected
                 ? roundedStroke(Color.argb(235, 34, 37, 46), ACCENT, 28, 2)
                 : roundedStroke(Color.argb(190, 26, 28, 34),
@@ -3217,19 +3299,22 @@ public class MainActivity extends Activity {
                 (int) (Color.red(entry.color) * 0.45f),
                 (int) (Color.green(entry.color) * 0.45f),
                 (int) (Color.blue(entry.color) * 0.45f));
-        TextView icon = text(entry.shortLabel, selected ? 34 : 28,
+        TextView icon = text(entry.shortLabel,
+                land ? (selected ? 26 : 23) : (selected ? 34 : 28),
                 Color.WHITE, true);
         icon.setGravity(Gravity.CENTER);
         icon.setBackground(gradient(entry.color, dark, 22));
         card.addView(icon, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                selected ? dp(land ? 84 : 112) : dp(land ? 72 : 94)));
+                dp(Math.round(heightDp * (land ? 0.30f : 0.35f)))));
 
-        TextView name = text(entry.label, selected ? 17 : 15, TEXT, true);
+        TextView name = text(entry.label,
+                land ? (selected ? 15 : 14) : (selected ? 17 : 15),
+                TEXT, true);
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(0, dp(12), 0, 0);
+        name.setPadding(0, dp(land ? 8 : 12), 0, 0);
         card.addView(name);
         TextView count = text(gamesCountText(entry.count), 13, MUTED, false);
         count.setGravity(Gravity.CENTER);
@@ -3248,10 +3333,11 @@ public class MainActivity extends Activity {
                     Catalog.recommendedInstall(entry.key);
             final boolean needsInstall = effective == null;
             if (needsInstall) {
-                TextView install = text("⬇ Instalar emulador", 13,
+                TextView install = text("⬇ Instalar emulador", land ? 12 : 13,
                         ACCENT_DARK, true);
                 install.setGravity(Gravity.CENTER);
-                install.setPadding(dp(10), dp(9), dp(10), dp(9));
+                install.setPadding(dp(8), dp(land ? 6 : 9), dp(8),
+                        dp(land ? 6 : 9));
                 install.setBackground(rounded(ACCENT, 0, 18));
                 install.setContentDescription(recommended != null
                         ? "Instalar " + recommended.label
@@ -3486,6 +3572,28 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+            // Mark 39: selecionado nasce centralizado na fileira.
+            if (hubFolderScroll != null && hubFolderRow != null
+                    && !folders.isEmpty()) {
+                final String centerKey = selectedFolderKey;
+                hubFolderScroll.post(new Runnable() {
+                    @Override public void run() {
+                        for (int i = 0;
+                                i < hubFolderRow.getChildCount(); i++) {
+                            View child = hubFolderRow.getChildAt(i);
+                            if (centerKey != null
+                                    && centerKey.equals(child.getTag())) {
+                                int target = child.getLeft()
+                                        - (hubFolderScroll.getWidth()
+                                                - child.getWidth()) / 2;
+                                hubFolderScroll.scrollTo(
+                                        Math.max(0, target), 0);
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
             if (folders.isEmpty()) {
                 hubEmpty.setVisibility(View.VISIBLE);
                 hubEmpty.setText("Sua biblioteca está vazia.\n\n"
@@ -3509,9 +3617,8 @@ public class MainActivity extends Activity {
         hubColumns = computeColumns();
         hubGrid.setNumColumns(hubColumns);
         hubGrid.setPadding(dp(20),
-                dp(isLandscape() ? 122 : 134)
-                        + (openFolder != null ? dp(52) : 0),
-                dp(20), dp(78));
+                dp(contentTopDp(openFolder != null)),
+                dp(20), dp(contentBottomDp() + 16));
         final List<Item> list = hubItems();
         if (hubQuery != null && !hubQuery.trim().isEmpty()) {
             setHero("Busca", gamesCountText(list.size())
@@ -3529,8 +3636,8 @@ public class MainActivity extends Activity {
             if (hubGameScroll != null) {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
                         hubGameScroll.getLayoutParams();
-                lp.topMargin = dp(isLandscape() ? 112 : 126)
-                        + (openFolder != null ? dp(52) : 0);
+                lp.topMargin = dp(contentTopDp(openFolder != null));
+                lp.bottomMargin = dp(contentBottomDp());
                 hubGameScroll.setLayoutParams(lp);
             }
             buildGameRow(list);
@@ -3632,16 +3739,19 @@ public class MainActivity extends Activity {
         boolean land = isLandscape();
         int screenH = getResources().getConfiguration().screenHeightDp;
         int screenW = getResources().getConfiguration().screenWidthDp;
+        // Mark 39: altura pela faixa real entre destaque e botões,
+        // reservando a escala 1.05 do selecionado.
         int availH = screenH > 0
-                ? screenH - (land ? 112 : 126)
-                        - (openFolder != null ? 52 : 0) - 76 - 36 : 320;
+                ? screenH - contentTopDp(openFolder != null)
+                        - contentBottomDp() - 16 : 320;
         int cardH = land
-                ? Math.max(138, Math.min(196, availH))
+                ? Math.max(120, Math.min(210,
+                        Math.round(availH / 1.05f)))
                 : Math.max(280, Math.min(380, availH));
         int cardW = Math.round(cardH * 0.72f);
         int sidePad = screenW > 0
                 ? Math.max(20, (screenW - cardW) / 2) : 20;
-        hubGameRow.setPadding(dp(sidePad), dp(18), dp(sidePad), dp(18));
+        hubGameRow.setPadding(dp(sidePad), dp(8), dp(sidePad), dp(8));
 
         for (int i = 0; i < list.size(); i++) {
             final Item item = list.get(i);
@@ -3811,11 +3921,14 @@ public class MainActivity extends Activity {
         // grande e borda luminosa quando selecionado.
         FrameLayout frame = new FrameLayout(this);
         int widthDp = getResources().getConfiguration().screenWidthDp;
+        int spacingDp = isLandscape() ? 14 : 18;
         int colDp = widthDp > 0
-                ? (widthDp - 40 - (hubColumns - 1) * 16) / hubColumns : 120;
+                ? (widthDp - 40 - (hubColumns - 1) * spacingDp)
+                        / hubColumns : 120;
         int coverH = fixedHeightDp > 0 ? dp(fixedHeightDp)
-                : Math.max(dp(130),
-                        Math.min(dp(240), dp(Math.round(colDp * 1.38f))));
+                : Math.max(dp(110),
+                        Math.min(dp(isLandscape() ? 172 : 240),
+                                dp(Math.round(colDp * 1.38f))));
 
         FrameLayout coverFrame = new FrameLayout(this);
         coverFrame.setBackground(gradient(

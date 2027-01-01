@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 38 (versionCode 38)
+- Package: `com.danilo.starkgamehub` · Mark 39 (versionCode 39)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -415,3 +415,27 @@ or branding):
   search/favorites/recents, near-instant launch, automatic return,
   the GameHub loading screen, restricted-settings warnings,
   console mode and the animated opening.
+
+## Mark 39 — landscape that fits, folders only with games
+
+- Rotating rebuilds the home screen with the new orientation's
+  measurements (before, portrait margins survived into landscape
+  and cut the cards). Title, subtitle and content get separate
+  bands per orientation; folder and horizontal-row cards are sized
+  from the real available height, reserving the selected card's
+  scale, so nothing is cut off at the top or bottom and the
+  ⚙/≡ buttons never cover the row. The selected folder starts
+  centered; the sideways grid fits 6 columns with shorter covers
+  and enough bottom padding to scroll clear of the buttons.
+- The console folder menu only shows consoles with games (plus
+  Favorites/Recents when they exist) — no more 0-game folders.
+  Installing an emulator for a console with no games yet moved to
+  the "Emuladores" screen: "⬇ Instalar emulador de um console"
+  lists every console with its emulator state and opens the same
+  install list. Long-pressing an existing folder and the chip
+  inside a folder still install/switch emulators.
+- Everything else stays: layouts in Personalização, controller
+  support, Dreamcast grouping, search/favorites/recents,
+  near-instant launch, automatic return, the GameHub loading
+  screen, restricted-settings warnings, console mode and the
+  animated opening.
