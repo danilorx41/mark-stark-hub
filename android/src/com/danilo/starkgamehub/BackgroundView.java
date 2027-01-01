@@ -30,6 +30,8 @@ class BackgroundView extends View {
 
     private String skin = SKIN_GRAPHITE;
     private Bitmap customBitmap;
+    // Mark 40: capa da seleção, reduzida para virar fundo desfocado.
+    private Bitmap ambientBitmap;
     private boolean running = false;
     private long startTime = System.currentTimeMillis();
 
@@ -53,6 +55,27 @@ class BackgroundView extends View {
             ps[i] = 0.008f + rnd.nextFloat() * 0.02f; // fração da altura por segundo
             pr[i] = 1.2f + rnd.nextFloat() * 2.4f;
         }
+    }
+
+    void setAmbient(Bitmap source) {
+        Bitmap next = null;
+        if (source != null && !source.isRecycled()
+                && source.getWidth() > 0 && source.getHeight() > 0) {
+            int w = 36;
+            int h = Math.max(12, Math.min(54, Math.round(
+                    36f * source.getHeight() / source.getWidth())));
+            try {
+                next = Bitmap.createScaledBitmap(source, w, h, true);
+            } catch (Exception ignored) {
+                next = null;
+            }
+        }
+        if (ambientBitmap != null && ambientBitmap != next
+                && !ambientBitmap.isRecycled()) {
+            ambientBitmap.recycle();
+        }
+        ambientBitmap = next;
+        invalidate();
     }
 
     void setSkin(String skin, Bitmap customBitmap) {
@@ -130,6 +153,22 @@ class BackgroundView extends View {
         paint.setShader(null);
 
         boolean custom = SKIN_CUSTOM.equals(skin) || SKIN_CUSTOM_PARTICLES.equals(skin);
+        if (!custom && ambientBitmap != null
+                && !ambientBitmap.isRecycled()) {
+            // Arte da seleção bem escurecida atrás dos cartões:
+            // cara de console, sem competir com as capas.
+            paint.setFilterBitmap(true);
+            paint.setAlpha(118);
+            drawBitmapCover(canvas, ambientBitmap, w, h);
+            paint.setAlpha(255);
+            paint.setFilterBitmap(false);
+            paint.setShader(new LinearGradient(0, 0, 0, h,
+                    Color.argb(132, 7, 8, 11),
+                    Color.argb(205, 7, 8, 11),
+                    Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+        }
         if (custom && customBitmap != null && !customBitmap.isRecycled()) {
             drawBitmapCover(canvas, customBitmap, w, h);
             // Véu escuro para o texto continuar legível

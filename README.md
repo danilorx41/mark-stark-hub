@@ -13,10 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, Mark 39) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 40) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
-Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, Mark 33, Mark 34, Mark 35, Mark 36, Mark 37, Mark 38, Mark 39, …).
+Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, Mark 33, Mark 34, Mark 35, Mark 36, Mark 37, Mark 38, Mark 39, Mark 40, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -40,6 +40,8 @@ M.A.R.K was built in a single day, iterating version after version based on real
 8. **Universal emulator catalog:** PSP/PS2/3DS-only support became a **data-driven catalog** — each system is one entry (extensions, folder names, known emulators, RetroArch core, Libretro cover folder) and the app figures out the rest. Android went to 18 systems, PC to 19 (adding PS3/RPCS3); v20/v1.4.0 added **PS Vita and Nintendo Switch** (20 on Android, 21 on PC).
 
 ## Features — Android
+
+- **Console look, cover-first (Mark 40):** console folder cards are now mosaics made from the real cover art already in your library (up to four games per console; Favorites/Recents use their own games), with only the short console name (PSP, PS2, 3DS, GBA…), a small game count and a tiny emulator check — no empty color blocks and no cut-off full names. Words got smaller everywhere (title, subtitle, card names, badges), and the selected console/game cover becomes a dark, blurred ambient background behind the cards, like a handheld console menu. Grid and horizontal row got the same treatment: covers first, smaller names. Landscape/portrait fitting and folders-only-with-games from Mark 39 stay.
 
 - **Landscape that fits (Mark 39):** rotating the phone now rebuilds the home screen with the new orientation's measurements, and folder/game cards are sized from the real available height — title, row and buttons each get their own band, nothing is cut off at the top or bottom, and the selected card starts centered. The console folder menu only shows consoles you actually have games for (plus Favorites/Recents when they exist); installing an emulator for a console with no games yet moved to the **"Emuladores"** screen (round button or ⚙ Settings → "Biblioteca"), where **"⬇ Instalar emulador de um console"** lists every console. The sideways cover grid fits 6 columns with shorter covers.
 - **Cleaner home screen (Mark 38):** the **"▦ Pastas de consoles"** pill that sat over the covers is gone. Switching layouts (console folders / grid / horizontal row) now lives only in **⚙ Settings → "Personalização"**, so the main screen is just the games with discreet search, gear and menu buttons in the corners. The Personalization previews got their own look each — colored console cards, a cover grid and the horizontal row with its selection — the selected card carries a clear **"✓ usando"** (in use) badge, and the cover grid breathes a little more.

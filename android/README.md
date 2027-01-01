@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 39 (versionCode 39)
+- Package: `com.danilo.starkgamehub` · Mark 40 (versionCode 40)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -439,3 +439,25 @@ or branding):
   near-instant launch, automatic return, the GameHub loading
   screen, restricted-settings warnings, console mode and the
   animated opening.
+
+## Mark 40 — console look, cover-first
+
+- Console folder cards are mosaics of the real cover art already
+  in the library (up to four games per console; Favorites and
+  Recents use their own games), with a dark veil, only the short
+  console name (PSP, PS2, 3DS, GBA…), a small game count and a
+  tiny emulator check/install pill. No empty color blocks, no
+  cut-off full names. A folder with no cover art at all falls
+  back to a dark gradient with the short name.
+- Smaller words everywhere: hero title/subtitle, brand, clock,
+  chips, folder labels, grid/row game names and system badges.
+  Hero subtitles are short (count, system, position).
+- The selected console/game cover becomes a dark, blurred
+  ambient background behind the cards (downscaled on device from
+  the library cover; a custom background image skin still wins).
+- Everything else stays: Mark 39 landscape fitting and
+  folders-only-with-games, layouts in Personalização, controller
+  support, emulator install, Dreamcast grouping,
+  search/favorites/recents, near-instant launch, automatic
+  return, the GameHub loading screen, restricted-settings
+  warnings, console mode and the animated opening.
