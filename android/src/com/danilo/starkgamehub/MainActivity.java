@@ -34,7 +34,9 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.View;
@@ -121,6 +123,12 @@ public class MainActivity extends Activity {
     private static final int REQ_BACKGROUND = 105;
     private static final int REQ_HOME_ROLE = 106;
     private static final int REQ_HOME_SETTINGS = 107;
+
+    // Mark 37: layouts da tela principal, escolhidos em
+    // Configurações → Personalização.
+    private static final String LAYOUT_FOLDERS = "folders";
+    private static final String LAYOUT_GRID = "grid";
+    private static final String LAYOUT_ROW = "row";
 
     private static final String FILTER_ALL = "Todos";
     private static final String FILTER_FAV = "Favoritos";
@@ -260,6 +268,16 @@ public class MainActivity extends Activity {
     // selecionado, relógio discreto e botões de vidro nos cantos.
     private TextView hubHeroSub;
     private TextView hubClock;
+    // Mark 37: fileira horizontal de jogos (arrastar + controle) e
+    // tela de configurações com abas.
+    private HorizontalScrollView hubGameScroll;
+    private LinearLayout hubGameRow;
+    private List<Item> hubCurrentList = new ArrayList<Item>();
+    private String selectedGameId = null;
+    private long rowProgrammaticScrollUntil = 0L;
+    private long lastAnalogMoveAt = 0L;
+    private boolean settingsVisible = false;
+    private String settingsTab = "Personalização";
     private EditText hubSearchField;
     private List<Emu> detectedEmus = null;
     private TextView hubEmpty;
@@ -298,6 +316,13 @@ public class MainActivity extends Activity {
         if (!prefs.getBoolean("mark34_folders_intro", false)) {
             prefs.edit().putBoolean("console_folders", true)
                     .putBoolean("mark34_folders_intro", true).apply();
+        }
+        // Mark 37: o layout vira preferência própria; quem já usava
+        // pastas continua nas pastas, quem desligou vai para a grade.
+        if (!prefs.contains("home_layout")) {
+            prefs.edit().putString("home_layout",
+                    prefs.getBoolean("console_folders", true)
+                            ? LAYOUT_FOLDERS : LAYOUT_GRID).apply();
         }
         loadItems();
         showHub();
@@ -534,6 +559,11 @@ public class MainActivity extends Activity {
         // Mark 35: voltar da Play Store/página oficial atualiza o
         // estado "instalado" nos cartões e no chip da pasta.
         invalidateEmulators();
+        if (settingsVisible) {
+            // Voltou de acessibilidade/tela inicial/seletor de imagem:
+            // a tela de configurações mostra o estado de verdade.
+            showSettingsScreen(settingsTab);
+        }
         if (!onPickerScreen && (pruneUninstalledApps()
                 || isFolderRoot() || openFolder != null)) {
             refreshHubGrid();
@@ -550,6 +580,86 @@ public class MainActivity extends Activity {
         activityResumed = false;
         if (backgroundView != null) backgroundView.setPaused(true);
         super.onPause();
+    }
+
+    /**
+     * Controle no layout Horizontal: esquerda/direita (D-pad) move a
+     * seleção, A/confirmar abre, B volta, X abre as opções do jogo.
+     * Só age com a fileira na tela e sem busca aberta; botões dos
+     * cantos continuam clicáveis pelo foco normal.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN
+                && isRowVisible() && splashView == null
+                && (hubSearchBar == null
+                        || hubSearchBar.getVisibility() != View.VISIBLE)) {
+            int code = event.getKeyCode();
+            View focus = getCurrentFocus();
+            boolean onCard = focus != null && hubGameRow != null
+                    && focus.getParent() == hubGameRow;
+            boolean onCornerButton = focus != null && !onCard
+                    && focus != hubGameScroll && focus != hubGameRow;
+            if (code == KeyEvent.KEYCODE_BUTTON_B) {
+                onBackPressed();
+                return true;
+            }
+            if (!onCornerButton) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    moveRowSelection(-1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    moveRowSelection(1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_BUTTON_A
+                        || code == KeyEvent.KEYCODE_DPAD_CENTER
+                        || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    Item selected = selectedRowItem();
+                    if (selected != null) {
+                        launchItem(selected);
+                        return true;
+                    }
+                }
+                if (code == KeyEvent.KEYCODE_BUTTON_X) {
+                    Item selected = selectedRowItem();
+                    if (selected != null) {
+                        showItemOptions(selected);
+                        return true;
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Analógico esquerdo/direita também anda na fileira. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null && isRowVisible() && splashView == null
+                && (event.getSource() & InputDevice.SOURCE_JOYSTICK)
+                        == InputDevice.SOURCE_JOYSTICK
+                && event.getAction() == MotionEvent.ACTION_MOVE) {
+            float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            if (Math.abs(x) < 0.55f) {
+                x = event.getAxisValue(MotionEvent.AXIS_X);
+            }
+            long now = System.currentTimeMillis();
+            if (Math.abs(x) >= 0.55f && now - lastAnalogMoveAt >= 190L) {
+                lastAnalogMoveAt = now;
+                moveRowSelection(x > 0 ? 1 : -1);
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private boolean isRowVisible() {
+        return !onPickerScreen && hubGameScroll != null
+                && hubGameScroll.getVisibility() == View.VISIBLE
+                && LAYOUT_ROW.equals(homeLayout());
     }
 
     @Override
@@ -582,7 +692,7 @@ public class MainActivity extends Activity {
             refreshHubGrid();
             return;
         }
-        if (consoleFoldersEnabled() && !FILTER_ALL.equals(filter)) {
+        if (!FILTER_ALL.equals(filter)) {
             filter = FILTER_ALL;
             refreshHubGrid();
             return;
@@ -611,6 +721,8 @@ public class MainActivity extends Activity {
             hubGrid.setNumColumns(hubColumns);
             refreshHubGrid();
             hubGrid.setSelection(first);
+        } else if (settingsVisible) {
+            showSettingsScreen(settingsTab);
         }
     }
 
@@ -1063,6 +1175,7 @@ public class MainActivity extends Activity {
 
     private void showHub() {
         onPickerScreen = false;
+        settingsVisible = false;
         FrameLayout root = rootWithBackground();
 
         // Só os jogos: grade de capas ocupando a tela.
@@ -1228,6 +1341,51 @@ public class MainActivity extends Activity {
         hubFolderScroll.setVisibility(View.GONE);
         root.addView(hubFolderScroll, scrollLp);
 
+        // Mark 37: fileira horizontal de jogos — capas grandes que
+        // arrastam com o dedo e andam com o controle. Fica abaixo do
+        // destaque, como menu de console portátil.
+        hubGameRow = new LinearLayout(this);
+        hubGameRow.setOrientation(LinearLayout.HORIZONTAL);
+        hubGameRow.setGravity(Gravity.CENTER_VERTICAL);
+        hubGameRow.setPadding(dp(20), dp(18), dp(20), dp(18));
+        hubGameRow.setClipToPadding(false);
+        hubGameScroll = new HorizontalScrollView(this);
+        hubGameScroll.setHorizontalScrollBarEnabled(false);
+        hubGameScroll.setFillViewport(true);
+        hubGameScroll.setFocusable(true);
+        hubGameScroll.addView(hubGameRow,
+                new HorizontalScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams gameScrollLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        gameScrollLp.setMargins(0, dp(isLandscape() ? 112 : 126),
+                0, dp(76));
+        hubGameScroll.setVisibility(View.GONE);
+        hubGameScroll.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    // Arrastar com o dedo manda na seleção; a rolagem
+                    // programática do controle não briga com ela.
+                    rowProgrammaticScrollUntil = 0L;
+                }
+                return false;
+            }
+        });
+        hubGameScroll.setOnScrollChangeListener(
+                new View.OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View v, int scrollX, int scrollY,
+                                       int oldScrollX, int oldScrollY) {
+                if (System.currentTimeMillis()
+                        < rowProgrammaticScrollUntil) return;
+                selectNearestRowCard();
+            }
+        });
+        root.addView(hubGameScroll, gameScrollLp);
+
         // Botão sempre visível na tela principal: ninguém precisa
         // caçar a opção em Configurações para achar as pastas.
         hubFoldersButton = glassButton("\u25a6 Pastas de consoles", 13);
@@ -1239,13 +1397,14 @@ public class MainActivity extends Activity {
         hubFoldersButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (isFolderRoot()) {
-                    prefs.edit().putBoolean("console_folders", false)
-                            .apply();
+                    String last = prefs.getString(
+                            "last_game_layout", LAYOUT_GRID);
+                    setHomeLayout(LAYOUT_ROW.equals(last)
+                            ? LAYOUT_ROW : LAYOUT_GRID);
                     openFolder = null;
                     filter = FILTER_ALL;
                 } else {
-                    prefs.edit().putBoolean("console_folders", true)
-                            .apply();
+                    setHomeLayout(LAYOUT_FOLDERS);
                     openFolder = null;
                     filter = FILTER_ALL;
                     hubQuery = "";
@@ -1272,6 +1431,20 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { showBallMenu(); }
         });
         root.addView(ball, ballLp);
+
+        // Mark 37: engrenagem discreta de configurações, ao lado da
+        // bolinha — é nela que fica a aba Personalização (layout).
+        TextView gear = glassButton("\u2699", 18);
+        gear.setContentDescription("Configurações");
+        FrameLayout.LayoutParams gearLp = new FrameLayout.LayoutParams(
+                dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
+        gearLp.setMargins(0, 0, dp(68), dp(16));
+        gear.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showSettingsScreen("Personalização");
+            }
+        });
+        root.addView(gear, gearLp);
 
         setContentView(root);
         refreshHubGrid();
@@ -1303,60 +1476,162 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Menu da bolinha (v12, enxuto): buscar, mostrar, adicionar, capas,
-     *  emuladores, abertura automática e configurações. Filtros, capas e
-     *  visual ficam agrupados em submenus; importar atalho/atalho manual
-     *  saíram (o jogo do GameHub entra pelo nome e abre pelo atalho da
-     *  tela inicial). */
+    /** Menu da bolinha (Mark 37): painel escuro arredondado no mesmo
+     *  visual da tela principal, resumido — nada da caixa cinza. */
     private void showBallMenu() {
         final boolean consoleOn = isDefaultHomeApp();
+        final List<String> icons = new ArrayList<String>();
         final List<String> labels = new ArrayList<String>();
+        final List<String> subs = new ArrayList<String>();
         final List<Integer> actions = new ArrayList<Integer>();
-        labels.add("Buscar"); actions.add(0);
+        icons.add("\uD83D\uDD0D"); labels.add("Buscar");
+        subs.add("Achar um jogo pelo nome"); actions.add(0);
         if (consoleOn) {
-            // Modo console: acesso a telefone/configurações/todos os
-            // apps sem sair da grade (não ficar sem o resto do celular).
-            labels.add("Todos os apps"); actions.add(22);
+            icons.add("\u25a6"); labels.add("Todos os apps");
+            subs.add("Telefone, configurações e o resto do celular");
+            actions.add(22);
         }
-        labels.add("Mostrar: " + filterLabel()); actions.add(1);
-        labels.add("Adicionar jogo do GameHub"); actions.add(20);
-        labels.add("Adicionar app"); actions.add(5);
-        labels.add("Pasta de jogos (ROMs)"); actions.add(8);
-        labels.add("Capas\u2026"); actions.add(9);
-        labels.add("Emuladores"); actions.add(10);
-        labels.add("Abertura automática: " + gameHubAutoStateLabel());
+        icons.add("\u25a6"); labels.add("Mostrar");
+        subs.add("Agora: " + filterLabel()); actions.add(1);
+        icons.add("\uD83C\uDFAE"); labels.add("Adicionar jogo do GameHub");
+        subs.add("Pelo nome, com capa automática"); actions.add(20);
+        icons.add("\uD83D\uDCF1"); labels.add("Adicionar app");
+        subs.add("Um app instalado vira jogo da grade"); actions.add(5);
+        icons.add("\uD83D\uDCC1"); labels.add("Pasta de jogos (ROMs)");
+        subs.add("Escanear uma pasta de emulador"); actions.add(8);
+        icons.add("\uD83D\uDDBC"); labels.add("Capas");
+        subs.add("Baixar da internet ou restaurar"); actions.add(9);
+        icons.add("\uD83D\uDD79"); labels.add("Emuladores");
+        subs.add("Detectados e padrão de cada sistema"); actions.add(10);
+        icons.add("\u26a1"); labels.add("Abertura automática");
+        subs.add("GameHub e aGBA: " + gameHubAutoStateLabel());
         actions.add(21);
-        // Sempre visível (ligado ou desligado): é a entrada E a saída
-        // do modo console, para nunca ficar preso como na v4.
-        labels.add((consoleOn ? "\u2713 " : "")
-                + "Modo console (tela inicial): "
-                + (consoleOn ? "ligado" : "desligado"));
+        icons.add("\uD83D\uDDA5"); labels.add("Modo console (tela inicial)");
+        subs.add(consoleOn ? "Ligado — toque para voltar ao normal"
+                : "Desligado — o Início abre o M.A.R.K");
         actions.add(23);
-        labels.add("Configurações"); actions.add(12);
-        new AlertDialog.Builder(this)
-                .setTitle("M.A.R.K · " + groupedRepresentatives().size()
-                        + (groupedRepresentatives().size() == 1
-                                ? " jogo" : " jogos"))
-                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        switch (actions.get(which)) {
-                            case 0: openSearch(); break;
-                            case 1: showFilterDialog(); break;
-                            case 5: showAppPicker(); break;
-                            case 8: showFolderSystemDialog(); break;
-                            case 9: showCoversMenu(); break;
-                            case 10: showEmulatorsScreen(); break;
-                            case 12: showSettingsDialog(); break;
-                            case 20: showPcGameMenu(); break;
-                            case 21: showGameHubAutoGuide(null); break;
-                            case 22: showAllApps(); break;
-                            case 23: showConsoleModeDialog(); break;
-                        }
+        icons.add("\u2699"); labels.add("Configurações");
+        subs.add("Personalização, layout e o resto"); actions.add(12);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(16), dp(18), dp(12));
+        panel.setBackground(roundedStroke(Color.argb(248, 22, 24, 30),
+                Color.argb(110, 199, 204, 214), 28, 1));
+        panel.setElevation(dp(14));
+        TextView title = text("M.A.R.K", 20, TEXT, true);
+        panel.addView(title);
+        int count = groupedRepresentatives().size();
+        TextView sub = text(gamesCountText(count) + "  ·  layout "
+                + layoutLabel(homeLayout()), 12, MUTED, false);
+        sub.setPadding(0, dp(2), 0, dp(12));
+        panel.addView(sub);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (int i = 0; i < labels.size(); i++) {
+            final int action = actions.get(i);
+            View row = menuRow(icons.get(i), labels.get(i), subs.get(i),
+                    null, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (holder[0] != null) holder[0].dismiss();
+                    switch (action) {
+                        case 0: openSearch(); break;
+                        case 1: showFilterDialog(); break;
+                        case 5: showAppPicker(); break;
+                        case 8: showFolderSystemDialog(); break;
+                        case 9: showCoversMenu(); break;
+                        case 10: showEmulatorsScreen(); break;
+                        case 12: showSettingsScreen("Personalização"); break;
+                        case 20: showPcGameMenu(); break;
+                        case 21: showGameHubAutoGuide(null); break;
+                        case 22: showAllApps(); break;
+                        case 23: showConsoleModeDialog(); break;
                     }
-                })
-                .show();
+                }
+            });
+            panel.addView(row);
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(panel);
+        FrameLayout wrapper = new FrameLayout(this);
+        int pad = dp(isLandscape() ? 28 : 14);
+        wrapper.setPadding(pad, dp(10), pad, dp(10));
+        wrapper.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(wrapper)
+                .create();
+        holder[0] = dialog;
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(
+                            Color.TRANSPARENT));
+        }
     }
+
+    /** Linha de menu/configurações: ícone, título, explicação curta e
+     *  um estado opcional à direita. Foco do controle acende a borda. */
+    private View menuRow(String icon, String title, String sub,
+                         String right, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        final android.graphics.drawable.Drawable normal =
+                roundedStroke(Color.argb(205, 31, 33, 40),
+                        Color.argb(55, 199, 204, 214), 18, 1);
+        final android.graphics.drawable.Drawable focused =
+                roundedStroke(Color.argb(235, 40, 43, 52), ACCENT, 18, 2);
+        row.setBackground(normal);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(8));
+        row.setLayoutParams(lp);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                v.setBackground(has ? focused : normal);
+            }
+        });
+        if (click != null) row.setOnClickListener(click);
+
+        TextView iconView = text(icon, 17, TEXT, false);
+        iconView.setGravity(Gravity.CENTER);
+        iconView.setBackground(rounded(Color.argb(160, 16, 17, 20),
+                Color.argb(45, 199, 204, 214), 14));
+        row.addView(iconView, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(12), 0, dp(8), 0);
+        texts.addView(text(title, 15, TEXT, true));
+        if (sub != null && !sub.isEmpty()) {
+            TextView subView = text(sub, 12, MUTED, false);
+            subView.setPadding(0, dp(1), 0, 0);
+            texts.addView(subView);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (right != null && !right.isEmpty()) {
+            TextView rightView = text(right, 13, ACCENT, true);
+            rightView.setGravity(Gravity.CENTER);
+            row.addView(rightView);
+        }
+        return row;
+    }
+
+    private String layoutLabel(String layout) {
+        if (LAYOUT_GRID.equals(layout)) return "Grade";
+        if (LAYOUT_ROW.equals(layout)) return "Horizontal";
+        return "Pastas de consoles";
+    }
+
 
     private String filterLabel() {
         if (FILTER_ALL.equals(filter)) return "todos os jogos";
@@ -1440,105 +1715,527 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------- Mark 37: configurações
+    // Tela própria escura, com abas e cartões — substitui a caixa
+    // cinza gigante. A aba Personalização troca o layout do menu.
+
     private void showSettingsDialog() {
+        showSettingsScreen(settingsTab);
+    }
+
+    private void showSettingsScreen(String tab) {
+        settingsTab = tab == null ? "Personalização" : tab;
+        onPickerScreen = true;
+        settingsVisible = true;
+        FrameLayout root = rootWithBackground();
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(14), dp(18), dp(12));
+
+        // Cabeçalho: voltar, título e engrenagem.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = glassButton("\u2039", 22);
+        back.setContentDescription("Voltar aos jogos");
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showHub(); }
+        });
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(14), 0, dp(8), 0);
+        titles.addView(text("Configurações", 24, TEXT, true));
+        titles.addView(text("M.A.R.K · Mark 37", 12, MUTED, false));
+        header.addView(titles, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView gear = text("\u2699", 24, MUTED, false);
+        gear.setGravity(Gravity.CENTER);
+        header.addView(gear, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        content.addView(header);
+
+        // Abas.
+        final String[] tabs = {"Personalização", "Biblioteca",
+                "Abertura", "Sistema"};
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setPadding(0, dp(14), 0, dp(12));
+        for (final String name : tabs) {
+            boolean selected = name.equals(settingsTab);
+            TextView chip = text(name, 13,
+                    selected ? ACCENT_DARK : TEXT, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), dp(9), dp(14), dp(9));
+            chip.setBackground(selected
+                    ? rounded(ACCENT, 0, 20)
+                    : roundedStroke(Color.argb(165, 24, 26, 32),
+                            Color.argb(80, 199, 204, 214), 20, 1));
+            chip.setFocusable(true);
+            chip.setClickable(true);
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            chipLp.setMargins(0, 0, dp(8), 0);
+            chip.setLayoutParams(chipLp);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showSettingsScreen(name);
+                }
+            });
+            tabRow.addView(chip);
+        }
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.addView(tabRow);
+        content.addView(tabScroll);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, 0, 0, dp(10));
+        scroll.addView(body);
+        content.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        if ("Biblioteca".equals(settingsTab)) {
+            buildSettingsLibrary(body);
+        } else if ("Abertura".equals(settingsTab)) {
+            buildSettingsLaunch(body);
+        } else if ("Sistema".equals(settingsTab)) {
+            buildSettingsSystem(body);
+        } else {
+            buildSettingsPersonalization(body);
+        }
+
+        TextView hint = text("Voltar retorna aos jogos. "
+                + "O layout troca na hora e fica salvo.",
+                12, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(8), 0, 0);
+        content.addView(hint);
+
+        root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+    }
+
+    private TextView settingsSection(String title) {
+        TextView t = text(title, 13, ACCENT, true);
+        t.setLetterSpacing(0.14f);
+        t.setPadding(dp(2), dp(16), 0, dp(8));
+        return t;
+    }
+
+    /** Interruptor bonito: trilho arredondado com bolinha. */
+    private View settingsSwitch(boolean on) {
+        FrameLayout track = new FrameLayout(this);
+        track.setBackground(roundedStroke(
+                on ? ACCENT : Color.argb(220, 38, 40, 48),
+                on ? 0 : Color.argb(90, 199, 204, 214), 16, 1));
+        View knob = new View(this);
+        knob.setBackground(rounded(on ? ACCENT_DARK : MUTED, 0, 11));
+        FrameLayout.LayoutParams knobLp = new FrameLayout.LayoutParams(
+                dp(22), dp(22),
+                Gravity.CENTER_VERTICAL
+                        | (on ? Gravity.END : Gravity.START));
+        knobLp.setMargins(dp(4), 0, dp(4), 0);
+        track.addView(knob, knobLp);
+        track.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(32)));
+        return track;
+    }
+
+    private View settingsToggleRow(String icon, String title, String sub,
+                                   boolean on,
+                                   View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        final android.graphics.drawable.Drawable normal =
+                roundedStroke(Color.argb(205, 31, 33, 40),
+                        Color.argb(55, 199, 204, 214), 18, 1);
+        final android.graphics.drawable.Drawable focused =
+                roundedStroke(Color.argb(235, 40, 43, 52), ACCENT, 18, 2);
+        row.setBackground(normal);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(8));
+        row.setLayoutParams(lp);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                v.setBackground(has ? focused : normal);
+            }
+        });
+        row.setOnClickListener(click);
+        TextView iconView = text(icon, 17, TEXT, false);
+        iconView.setGravity(Gravity.CENTER);
+        iconView.setBackground(rounded(Color.argb(160, 16, 17, 20),
+                Color.argb(45, 199, 204, 214), 14));
+        row.addView(iconView, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(12), 0, dp(10), 0);
+        texts.addView(text(title, 15, TEXT, true));
+        texts.addView(text(sub, 12, MUTED, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(settingsSwitch(on));
+        return row;
+    }
+
+    /** Miniatura desenhada do layout (prévia simples, sem imagem). */
+    private View layoutPreview(String layout) {
+        LinearLayout preview = new LinearLayout(this);
+        preview.setGravity(Gravity.CENTER);
+        preview.setPadding(dp(10), dp(10), dp(10), dp(10));
+        preview.setBackground(rounded(Color.argb(190, 15, 16, 20),
+                Color.argb(40, 199, 204, 214), 16));
+        if (LAYOUT_GRID.equals(layout)) {
+            preview.setOrientation(LinearLayout.VERTICAL);
+            for (int r = 0; r < 2; r++) {
+                LinearLayout line = new LinearLayout(this);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                line.setGravity(Gravity.CENTER);
+                for (int c = 0; c < 3; c++) {
+                    View block = new View(this);
+                    block.setBackground(rounded(
+                            Color.parseColor("#3A3E49"), 0, 6));
+                    LinearLayout.LayoutParams blp =
+                            new LinearLayout.LayoutParams(dp(26), dp(26));
+                    blp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                    line.addView(block, blp);
+                }
+                preview.addView(line);
+            }
+        } else {
+            preview.setOrientation(LinearLayout.HORIZONTAL);
+            int blocks = LAYOUT_ROW.equals(layout) ? 4 : 3;
+            for (int i = 0; i < blocks; i++) {
+                boolean middle = i == 1;
+                View block = new View(this);
+                block.setBackground(middle
+                        ? roundedStroke(Color.parseColor("#4A4F5E"),
+                                ACCENT, 8, 2)
+                        : rounded(Color.parseColor("#2E323D"), 0, 8));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        dp(middle ? 34 : 28), dp(middle ? 58 : 48));
+                blp.setMargins(dp(4), 0, dp(4), 0);
+                blp.gravity = Gravity.CENTER_VERTICAL;
+                preview.addView(block, blp);
+            }
+        }
+        preview.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(82)));
+        return preview;
+    }
+
+    private View layoutCard(final String layout, String title, String desc) {
+        final boolean selected = layout.equals(homeLayout());
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        final android.graphics.drawable.Drawable normal = selected
+                ? roundedStroke(Color.argb(240, 38, 41, 50), ACCENT, 22, 2)
+                : roundedStroke(Color.argb(205, 31, 33, 40),
+                        Color.argb(55, 199, 204, 214), 22, 1);
+        final android.graphics.drawable.Drawable focused =
+                roundedStroke(Color.argb(245, 44, 47, 58), ACCENT, 22, 2);
+        card.setBackground(normal);
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                v.setBackground(has ? focused : normal);
+            }
+        });
+        card.addView(layoutPreview(layout));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(0, dp(10), 0, 0);
+        titleRow.addView(text(title, 16, TEXT, true),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (selected) {
+            titleRow.addView(text("\u2713 usando", 12, ACCENT, true));
+        }
+        card.addView(titleRow);
+        TextView descView = text(desc, 12, MUTED, false);
+        descView.setPadding(0, dp(2), 0, 0);
+        card.addView(descView);
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                setHomeLayout(layout);
+                if (LAYOUT_FOLDERS.equals(layout)) {
+                    openFolder = null;
+                    filter = FILTER_ALL;
+                }
+                toast("Layout " + layoutLabel(layout)
+                        + " ligado, senhor Stark.");
+                showSettingsScreen("Personalização");
+            }
+        });
+        return card;
+    }
+
+    private void buildSettingsPersonalization(LinearLayout body) {
+        body.addView(settingsSection("LAYOUT DO MENU"));
+        LinearLayout cards = new LinearLayout(this);
+        boolean land = isLandscape();
+        cards.setOrientation(land
+                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        String[][] options = {
+                {LAYOUT_FOLDERS, "Pastas de consoles",
+                        "Fileira de consoles; toque num deles e veja "
+                                + "só os jogos dele. Instala emulador "
+                                + "pela pasta."},
+                {LAYOUT_GRID, "Grade",
+                        "Todas as capas numa grade espaçosa, "
+                                + "como console portátil."},
+                {LAYOUT_ROW, "Horizontal",
+                        "Jogos em fileira: arraste com o dedo ou "
+                                + "ande com o controle. A abre, B volta."}
+        };
+        for (String[] option : options) {
+            View card = layoutCard(option[0], option[1], option[2]);
+            LinearLayout.LayoutParams lp = land
+                    ? new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    : new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, land ? dp(10) : 0, dp(10));
+            card.setLayoutParams(lp);
+            cards.addView(card);
+        }
+        body.addView(cards);
+
+        body.addView(settingsSection("FUNDO"));
+        String currentSkin = prefs.getString("skin",
+                BackgroundView.SKIN_GRAPHITE);
+        String[] skinLabels = skinLabels();
+        String[] skinValues = skinValues();
+        for (int i = 0; i < skinLabels.length; i++) {
+            final String value = skinValues[i];
+            final String label = skinLabels[i];
+            boolean selected = value.equals(currentSkin);
+            body.addView(menuRow("\uD83C\uDFA8", label,
+                    value.equals(BackgroundView.SKIN_CUSTOM)
+                            || value.equals(
+                                    BackgroundView.SKIN_CUSTOM_PARTICLES)
+                            ? "Escolher uma imagem do celular"
+                            : "Skin do fundo da tela principal",
+                    selected ? "\u2713" : "",
+                    new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean custom = BackgroundView.SKIN_CUSTOM.equals(value)
+                            || BackgroundView.SKIN_CUSTOM_PARTICLES
+                                    .equals(value);
+                    prefs.edit().putString("skin", value).apply();
+                    if (custom) {
+                        pickImage(REQ_BACKGROUND);
+                    } else {
+                        if (backgroundView != null) {
+                            backgroundView.setSkin(value, backgroundBitmap);
+                        }
+                        showSettingsScreen("Personalização");
+                    }
+                }
+            }));
+        }
+
+        body.addView(settingsSection("CAPAS"));
         final boolean showNames = prefs.getBoolean("show_names", true);
+        body.addView(settingsToggleRow("\uD83C\uDFF7",
+                "Mostrar nomes dos jogos",
+                "Nome sobre a capa, na grade e na fileira",
+                showNames, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                prefs.edit().putBoolean("show_names", !showNames).apply();
+                showSettingsScreen("Personalização");
+            }
+        }));
+    }
+
+    private void buildSettingsLibrary(LinearLayout body) {
+        body.addView(settingsSection("BIBLIOTECA"));
+        body.addView(menuRow("\u25a6", "Mostrar",
+                "Agora: " + filterLabel(), "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) { showFilterDialog(); }
+        }));
         final boolean hideEmus = prefs.getBoolean("hide_emulators", false);
-        final boolean consoleOn = isDefaultHomeApp();
+        body.addView(settingsToggleRow("\uD83D\uDD79",
+                "Ocultar emuladores da grade",
+                "Esconde os apps de emulador; os jogos continuam",
+                hideEmus, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                prefs.edit().putBoolean("hide_emulators", !hideEmus).apply();
+                showSettingsScreen("Biblioteca");
+            }
+        }));
+        body.addView(settingsSection("ADICIONAR"));
+        body.addView(menuRow("\uD83C\uDFAE", "Adicionar jogo do GameHub",
+                "Pelo nome, com capa automática", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) { showPcGameMenu(); }
+        }));
+        body.addView(menuRow("\uD83D\uDCF1", "Adicionar app",
+                "Um app instalado vira jogo da grade", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) { showAppPicker(); }
+        }));
+        body.addView(menuRow("\uD83D\uDCC1", "Pasta de jogos (ROMs)",
+                "Escanear uma pasta de emulador", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showFolderSystemDialog();
+            }
+        }));
+        body.addView(settingsSection("CAPAS E EMULADORES"));
+        body.addView(menuRow("\uD83D\uDDBC", "Capas",
+                "Baixar da internet ou restaurar as originais", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) { showCoversMenu(); }
+        }));
+        body.addView(menuRow("\uD83D\uDD79", "Emuladores",
+                "Detectados e padrão de cada sistema", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) { showEmulatorsScreen(); }
+        }));
+    }
+
+    private void buildSettingsLaunch(LinearLayout body) {
+        boolean running = GameHubAutoService.isRunning();
+        body.addView(settingsSection("ABERTURA AUTOMÁTICA"));
+        if (!running) {
+            // Aviso bem visível: sem isso o M.A.R.K não entra no jogo
+            // sozinho (GameHub, aGBA, retorno automático).
+            LinearLayout warning = new LinearLayout(this);
+            warning.setOrientation(LinearLayout.HORIZONTAL);
+            warning.setGravity(Gravity.CENTER_VERTICAL);
+            warning.setPadding(dp(14), dp(12), dp(14), dp(12));
+            warning.setBackground(roundedStroke(
+                    Color.argb(235, 58, 42, 18),
+                    Color.parseColor("#F59E0B"), 20, 2));
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            wlp.setMargins(0, 0, 0, dp(10));
+            warning.setLayoutParams(wlp);
+            warning.setFocusable(true);
+            warning.setClickable(true);
+            warning.addView(text("\u26a0", 22,
+                    Color.parseColor("#FBBF24"), true));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(12), 0, 0, 0);
+            texts.addView(text("Abertura automática desligada",
+                    15, TEXT, true));
+            texts.addView(text("Sem permitir as configurações restritas "
+                    + "e ligar a acessibilidade do M.A.R.K, ele não "
+                    + "funciona direito: não entra no jogo do GameHub/"
+                    + "aGBA sozinho nem volta para a grade. "
+                    + "Toque aqui para ativar.", 12,
+                    Color.parseColor("#FDE68A"), false));
+            warning.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            warning.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showGameHubAutoGuide(null);
+                }
+            });
+            body.addView(warning);
+        } else {
+            body.addView(menuRow("\u2713", "Abertura automática ligada",
+                    "GameHub, aGBA e retorno para a grade funcionando",
+                    "", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showGameHubAutoGuide(null);
+                }
+            }));
+        }
+        body.addView(menuRow("\u26a1", "Abertura automática",
+                "Estado: " + gameHubAutoStateLabel()
+                        + " · toque para o passo a passo", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showGameHubAutoGuide(null);
+            }
+        }));
+
+        body.addView(settingsSection("VOLTAR DO JOGO"));
         final boolean portableOn =
                 GameHubAutoService.isPortableConsoleEnabled(this);
-        final List<String> settingLabels = new ArrayList<String>();
-        final List<Integer> settingActions = new ArrayList<Integer>();
-        if (!GameHubAutoService.isRunning()) {
-            settingLabels.add("\u26a0 Abertura automática DESLIGADA: "
-                    + "ative as permissões restritas (toque aqui)");
-            settingActions.add(7);
-        }
-        settingLabels.add((showNames ? "\u2713 " : "")
-                + "Mostrar nomes dos jogos");
-        settingActions.add(0);
-        settingLabels.add((hideEmus ? "\u2713 " : "")
-                + "Ocultar emuladores da grade");
-        settingActions.add(1);
-        settingLabels.add((consoleOn ? "\u2713 " : "")
-                + "Modo console (tela inicial): "
-                + (consoleOn ? "ligado" : "desligado"));
-        settingActions.add(2);
-        settingLabels.add((portableOn ? "\u2713 " : "")
-                + "Modo console automático ao abrir jogo: "
-                + (portableOn ? "ligado" : "desligado"));
-        settingActions.add(4);
-        boolean foldersOn = consoleFoldersEnabled();
-        settingLabels.add((foldersOn ? "\u2713 " : "")
-                + "Separar por console (pastas): "
-                + (foldersOn ? "ligado" : "desligado"));
-        settingActions.add(8);
-        settingLabels.add("Skin do fundo");
-        settingActions.add(5);
-        settingLabels.add("Diagnóstico da abertura");
-        settingActions.add(6);
-        String[] labels = settingLabels.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-                .setTitle("Configurações")
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        int action = settingActions.get(which);
-                        if (action == 0) {
-                            prefs.edit().putBoolean("show_names", !showNames).apply();
-                            refreshHubGrid();
-                        } else if (action == 1) {
-                            prefs.edit().putBoolean("hide_emulators", !hideEmus).apply();
-                            refreshHubGrid();
-                        } else if (action == 2) {
-                            showConsoleModeDialog();
-                        } else if (action == 4) {
-                            boolean next = !portableOn;
-                            GameHubAutoService
-                                    .setPortableConsoleEnabled(
-                                            MainActivity.this, next);
-                            toast(next
-                                    ? (GameHubAutoService.isRunning()
-                                            ? "Modo console "
-                                                    + "automático "
-                                                    + "ligado: entrou "
-                                                    + "num jogo pelo "
-                                                    + "M.A.R.K, sair "
-                                                    + "volta para a "
-                                                    + "grade; na grade, "
-                                                    + "o Início é o "
-                                                    + "normal."
-                                            : "Modo console "
-                                                    + "automático "
-                                                    + "ligado. Ele usa "
-                                                    + "a acessibilidade "
-                                                    + "do M.A.R.K; ative "
-                                                    + "em Abertura "
-                                                    + "automática.")
-                                    : "Modo console automático "
-                                            + "desligado.");
-                        } else if (action == 8) {
-                            boolean next = !consoleFoldersEnabled();
-                            prefs.edit().putBoolean("console_folders", next)
-                                    .apply();
-                            openFolder = null;
-                            filter = FILTER_ALL;
-                            toast(next
-                                    ? "Pastas por console ligadas: "
-                                            + "toque num console para "
-                                            + "ver só os jogos dele."
-                                    : "Pastas por console desligadas.");
-                            refreshHubGrid();
-                        } else if (action == 5) {
-                            showSkinDialog();
-                        } else if (action == 7) {
-                            showGameHubAutoGuide(null);
-                        } else {
-                            showGameHubDiagnostic();
-                        }
-                    }
-                })
-                .show();
+        body.addView(settingsToggleRow("\uD83C\uDFAE",
+                "Modo console automático ao abrir jogo",
+                "Entrou num jogo, sair volta para a grade sozinho",
+                portableOn, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean next = !portableOn;
+                GameHubAutoService.setPortableConsoleEnabled(
+                        MainActivity.this, next);
+                toast(next
+                        ? (GameHubAutoService.isRunning()
+                                ? "Modo console automático ligado."
+                                : "Ligado. Ele usa a acessibilidade "
+                                        + "do M.A.R.K; ative acima.")
+                        : "Modo console automático desligado.");
+                showSettingsScreen("Abertura");
+            }
+        }));
+        body.addView(menuRow("\uD83E\uDDEA", "Diagnóstico da abertura",
+                "Última abertura, para copiar e mandar se falhar",
+                "\u203a", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showGameHubDiagnostic();
+            }
+        }));
     }
+
+    private void buildSettingsSystem(LinearLayout body) {
+        final boolean consoleOn = isDefaultHomeApp();
+        body.addView(settingsSection("MODO CONSOLE"));
+        body.addView(settingsToggleRow("\uD83D\uDDA5",
+                "Modo console (tela inicial)",
+                consoleOn
+                        ? "Ligado: o Início abre o M.A.R.K. "
+                                + "Toque para voltar ao normal."
+                        : "Desligado: ligar faz o Início abrir "
+                                + "o M.A.R.K, como mini console.",
+                consoleOn, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showConsoleModeDialog();
+            }
+        }));
+        if (consoleOn) {
+            body.addView(menuRow("\u25a6", "Todos os apps",
+                    "Telefone, configurações e o resto do celular",
+                    "\u203a", new View.OnClickListener() {
+                @Override public void onClick(View v) { showAllApps(); }
+            }));
+        }
+        body.addView(settingsSection("SOBRE"));
+        body.addView(menuRow("\u2699", "Layout do menu",
+                "Agora: " + layoutLabel(homeLayout())
+                        + " · trocar em Personalização", "\u203a",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showSettingsScreen("Personalização");
+            }
+        }));
+        int count = groupedRepresentatives().size();
+        body.addView(menuRow("\uD83C\uDFAE", "M.A.R.K · Mark 37",
+                gamesCountText(count) + " na biblioteca · "
+                        + "20 sistemas no Android", "",
+                null));
+    }
+
 
     // ------------------------------------------------------------ modo console
 
@@ -1733,6 +2430,7 @@ public class MainActivity extends Activity {
 
     private void showEmulatorsScreen() {
         onPickerScreen = true;
+        settingsVisible = false;
         invalidateEmulators();
         FrameLayout root = rootWithBackground();
         LinearLayout content = new LinearLayout(this);
@@ -1979,8 +2677,32 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ Mark 33: grupos e pastas
 
+    /** Layout atual da tela principal (Mark 37). */
+    private String homeLayout() {
+        String layout = prefs.getString("home_layout", null);
+        if (LAYOUT_GRID.equals(layout) || LAYOUT_ROW.equals(layout)
+                || LAYOUT_FOLDERS.equals(layout)) {
+            return layout;
+        }
+        return prefs.getBoolean("console_folders", true)
+                ? LAYOUT_FOLDERS : LAYOUT_GRID;
+    }
+
+    private void setHomeLayout(String layout) {
+        SharedPreferences.Editor editor = prefs.edit()
+                .putString("home_layout", layout)
+                .putBoolean("console_folders",
+                        LAYOUT_FOLDERS.equals(layout));
+        if (LAYOUT_GRID.equals(layout) || LAYOUT_ROW.equals(layout)) {
+            // O botão "Todos os jogos" volta para o layout de jogos
+            // que ele estava usando (grade ou horizontal).
+            editor.putString("last_game_layout", layout);
+        }
+        editor.apply();
+    }
+
     private boolean consoleFoldersEnabled() {
-        return prefs.getBoolean("console_folders", false);
+        return LAYOUT_FOLDERS.equals(homeLayout());
     }
 
     private boolean isFolderRoot() {
@@ -2688,8 +3410,9 @@ public class MainActivity extends Activity {
 
         if (hubFolderChip != null) {
             if (openFolder != null) {
-                hubFolderChip.setText("\u2039 Pastas \u00b7 "
-                        + filterLabel());
+                hubFolderChip.setText(consoleFoldersEnabled()
+                        ? "\u2039 Pastas \u00b7 " + filterLabel()
+                        : "\u2039 Voltar \u00b7 " + filterLabel());
                 hubFolderChip.setVisibility(View.VISIBLE);
             } else {
                 hubFolderChip.setVisibility(View.GONE);
@@ -2716,6 +3439,9 @@ public class MainActivity extends Activity {
             adjustHeroTop(false);
             final List<FolderEntry> folders = folderEntries();
             hubGrid.setVisibility(View.GONE);
+            if (hubGameScroll != null) {
+                hubGameScroll.setVisibility(View.GONE);
+            }
             if (hubFolderScroll != null) {
                 hubFolderScroll.setVisibility(View.VISIBLE);
             }
@@ -2755,7 +3481,11 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        hubGrid.setVisibility(View.VISIBLE);
+        boolean rowLayout = LAYOUT_ROW.equals(homeLayout());
+        hubGrid.setVisibility(rowLayout ? View.GONE : View.VISIBLE);
+        if (hubGameScroll != null && !rowLayout) {
+            hubGameScroll.setVisibility(View.GONE);
+        }
         adjustHeroTop(openFolder != null);
         if (hubFolderScroll != null) {
             hubFolderScroll.setVisibility(View.GONE);
@@ -2779,6 +3509,33 @@ public class MainActivity extends Activity {
         } else {
             setHero("Seus jogos", gamesCountText(list.size())
                     + "  ·  toque para jogar, segure para opções");
+        }
+        if (rowLayout) {
+            if (hubGameScroll != null) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                        hubGameScroll.getLayoutParams();
+                lp.topMargin = dp(isLandscape() ? 112 : 126)
+                        + (openFolder != null ? dp(52) : 0);
+                hubGameScroll.setLayoutParams(lp);
+            }
+            buildGameRow(list);
+            if (list.isEmpty()) {
+                hubEmpty.setVisibility(View.VISIBLE);
+                hubEmpty.setText(groupedRepresentatives().isEmpty()
+                        ? "Sua biblioteca está vazia.\n\nToque na "
+                                + "bolinha no canto e adicione um app, "
+                                + "um atalho ou uma pasta de jogos."
+                        : FILTER_FAV.equals(filter)
+                                ? "Nenhum favorito ainda.\nSegure um "
+                                        + "jogo e toque em Favoritar."
+                                : FILTER_RECENT.equals(filter)
+                                        ? "Nada jogado pelo Hub ainda."
+                                        : "Nada por aqui com esse filtro "
+                                                + "ou busca.");
+            } else {
+                hubEmpty.setVisibility(View.GONE);
+            }
+            return;
         }
         hubGrid.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return list.size(); }
@@ -2834,6 +3591,190 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------- Mark 37: fileira
+    // Jogos em fileira horizontal: arrastar com o dedo desliza e a
+    // seleção acompanha o centro; D-pad/analógico anda um a um com
+    // rolagem suave; A abre, B volta, X abre as opções.
+
+    private void buildGameRow(final List<Item> list) {
+        hubCurrentList = new ArrayList<Item>(list);
+        if (hubGameScroll == null || hubGameRow == null) return;
+        hubGameScroll.setVisibility(View.VISIBLE);
+        hubGameRow.removeAllViews();
+        if (list.isEmpty()) {
+            selectedGameId = null;
+            setHero(filterLabel(), "nenhum jogo aqui ainda");
+            return;
+        }
+        int selected = 0;
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id != null
+                    && list.get(i).id.equals(selectedGameId)) {
+                selected = i;
+                break;
+            }
+        }
+        boolean land = isLandscape();
+        int screenH = getResources().getConfiguration().screenHeightDp;
+        int screenW = getResources().getConfiguration().screenWidthDp;
+        int availH = screenH > 0
+                ? screenH - (land ? 112 : 126)
+                        - (openFolder != null ? 52 : 0) - 76 - 36 : 320;
+        int cardH = land
+                ? Math.max(138, Math.min(196, availH))
+                : Math.max(280, Math.min(380, availH));
+        int cardW = Math.round(cardH * 0.72f);
+        int sidePad = screenW > 0
+                ? Math.max(20, (screenW - cardW) / 2) : 20;
+        hubGameRow.setPadding(dp(sidePad), dp(18), dp(sidePad), dp(18));
+
+        for (int i = 0; i < list.size(); i++) {
+            final Item item = list.get(i);
+            final int index = i;
+            View card = hubCard(item, cardW, cardH, i == selected);
+            card.setTag(item.id);
+            card.setFocusable(true);
+            card.setFocusableInTouchMode(true);
+            card.setClickable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(cardW), dp(cardH));
+            lp.setMargins(dp(8), 0, dp(8), 0);
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            card.setLayoutParams(lp);
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    selectGame(index, true, false);
+                    launchItem(item);
+                }
+            });
+            card.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    selectGame(index, true, false);
+                    showItemOptions(item);
+                    return true;
+                }
+            });
+            card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override public void onFocusChange(View v, boolean has) {
+                    if (has) selectGame(index, true, false);
+                }
+            });
+            hubGameRow.addView(card);
+        }
+        selectGame(selected, false, false);
+        final int target = selected;
+        hubGameScroll.post(new Runnable() {
+            @Override public void run() {
+                scrollRowTo(target, false);
+            }
+        });
+    }
+
+    private Item selectedRowItem() {
+        for (Item item : hubCurrentList) {
+            if (item.id != null && item.id.equals(selectedGameId)) {
+                return item;
+            }
+        }
+        return hubCurrentList.isEmpty() ? null : hubCurrentList.get(0);
+    }
+
+    private int selectedRowIndex() {
+        for (int i = 0; i < hubCurrentList.size(); i++) {
+            String id = hubCurrentList.get(i).id;
+            if (id != null && id.equals(selectedGameId)) return i;
+        }
+        return 0;
+    }
+
+    private void moveRowSelection(int delta) {
+        if (hubCurrentList.isEmpty()) return;
+        int next = selectedRowIndex() + delta;
+        if (next < 0) next = 0;
+        if (next >= hubCurrentList.size()) {
+            next = hubCurrentList.size() - 1;
+        }
+        selectGame(next, true, true);
+    }
+
+    /** Seleção sem reconstruir a fileira: borda, escala e destaque. */
+    private void selectGame(int index, boolean scroll, boolean focus) {
+        if (index < 0 || index >= hubCurrentList.size()) return;
+        Item item = hubCurrentList.get(index);
+        selectedGameId = item.id;
+        if (hubGameRow != null) {
+            for (int i = 0; i < hubGameRow.getChildCount(); i++) {
+                View child = hubGameRow.getChildAt(i);
+                boolean sel = i == index;
+                child.setElevation(sel ? dp(14) : dp(4));
+                child.animate().scaleX(sel ? 1.05f : 0.96f)
+                        .scaleY(sel ? 1.05f : 0.96f)
+                        .setDuration(170).start();
+                if (child instanceof ViewGroup) {
+                    ViewGroup group = (ViewGroup) child;
+                    for (int j = 0; j < group.getChildCount(); j++) {
+                        View inner = group.getChildAt(j);
+                        if ("rowSelection".equals(inner.getTag())) {
+                            inner.setVisibility(
+                                    sel ? View.VISIBLE : View.GONE);
+                        }
+                    }
+                }
+            }
+            if (focus && index < hubGameRow.getChildCount()) {
+                hubGameRow.getChildAt(index).requestFocus();
+            }
+        }
+        String context = hubQuery != null
+                && !hubQuery.trim().isEmpty()
+                ? "Busca" : filterLabel();
+        setHero(item.name, context + "  ·  "
+                + Catalog.displayName(item.system) + "  ·  "
+                + (index + 1) + "/" + hubCurrentList.size()
+                + "  ·  A abre, segure para opções");
+        if (scroll) scrollRowTo(index, true);
+    }
+
+    private void scrollRowTo(int index, boolean smooth) {
+        if (hubGameScroll == null || hubGameRow == null
+                || index < 0 || index >= hubGameRow.getChildCount()) {
+            return;
+        }
+        View child = hubGameRow.getChildAt(index);
+        int target = child.getLeft()
+                - (hubGameScroll.getWidth() - child.getWidth()) / 2;
+        if (target < 0) target = 0;
+        rowProgrammaticScrollUntil =
+                System.currentTimeMillis() + (smooth ? 420L : 120L);
+        if (smooth) {
+            hubGameScroll.smoothScrollTo(target, 0);
+        } else {
+            hubGameScroll.scrollTo(target, 0);
+        }
+    }
+
+    /** Arrastando com o dedo, o cartão do centro vira o selecionado. */
+    private void selectNearestRowCard() {
+        if (hubGameScroll == null || hubGameRow == null
+                || hubCurrentList.isEmpty()) return;
+        int center = hubGameScroll.getScrollX()
+                + hubGameScroll.getWidth() / 2;
+        int best = -1;
+        int bestDistance = Integer.MAX_VALUE;
+        for (int i = 0; i < hubGameRow.getChildCount(); i++) {
+            View child = hubGameRow.getChildAt(i);
+            int childCenter = child.getLeft() + child.getWidth() / 2;
+            int distance = Math.abs(childCenter - center);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = i;
+            }
+        }
+        if (best >= 0 && best != selectedRowIndex()) {
+            selectGame(best, false, false);
+        }
+    }
+
     private Bitmap coverBitmap(Item it) {
         if (it.coverPath == null || it.coverPath.isEmpty()) return null;
         Bitmap b = coverCache.get(it.coverPath);
@@ -2844,14 +3785,22 @@ public class MainActivity extends Activity {
     }
 
     private View hubCard(Item it) {
+        return hubCard(it, 0, 0, false);
+    }
+
+    private View hubCard(Item it, int fixedWidthDp, int fixedHeightDp,
+                         boolean rowSelected) {
         // Mark 36: a capa é o cartão — nome sobre um véu embaixo,
         // selo do sistema pequeno no topo, nada de moldura sobrando.
+        // Mark 37: na fileira horizontal o cartão tem tamanho fixo
+        // grande e borda luminosa quando selecionado.
         FrameLayout frame = new FrameLayout(this);
         int widthDp = getResources().getConfiguration().screenWidthDp;
         int colDp = widthDp > 0
                 ? (widthDp - 40 - (hubColumns - 1) * 16) / hubColumns : 120;
-        int coverH = Math.max(dp(130),
-                Math.min(dp(240), dp(Math.round(colDp * 1.38f))));
+        int coverH = fixedHeightDp > 0 ? dp(fixedHeightDp)
+                : Math.max(dp(130),
+                        Math.min(dp(240), dp(Math.round(colDp * 1.38f))));
 
         FrameLayout coverFrame = new FrameLayout(this);
         coverFrame.setBackground(gradient(
@@ -2903,7 +3852,8 @@ public class MainActivity extends Activity {
         coverFrame.addView(scrim, scrimLp);
 
         if (prefs.getBoolean("show_names", true)) {
-            TextView name = text(it.name, 13, TEXT, true);
+            TextView name = text(it.name,
+                    fixedHeightDp > 0 ? 16 : 13, TEXT, true);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(dp(12), dp(6), dp(12), dp(10));
@@ -2941,6 +3891,16 @@ public class MainActivity extends Activity {
                     Gravity.TOP | Gravity.END);
             lp.setMargins(0, dp(7), dp(10), 0);
             frame.addView(star, lp);
+        }
+        if (fixedHeightDp > 0) {
+            View overlay = new View(this);
+            overlay.setTag("rowSelection");
+            overlay.setBackground(roundedStroke(Color.TRANSPARENT,
+                    ACCENT, 20, 3));
+            overlay.setVisibility(rowSelected
+                    ? View.VISIBLE : View.GONE);
+            frame.addView(overlay, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, coverH));
         }
         return frame;
     }
@@ -3748,6 +4708,7 @@ public class MainActivity extends Activity {
 
     private void showAppPicker() {
         onPickerScreen = true;
+        settingsVisible = false;
         loadInstalledApps();
         pickerSelection.clear();
         for (Item it : items) {
@@ -6309,18 +7270,26 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ skins
 
-    private void showSkinDialog() {
-        final String[] labels = {
+    private String[] skinLabels() {
+        return new String[]{
                 "Grafite", "Névoa (animada)", "Partículas (animada)",
                 "Grade (animada)", "Aurora escura (animada)",
                 "Imagem própria", "Imagem própria + partículas"
         };
-        final String[] values = {
+    }
+
+    private String[] skinValues() {
+        return new String[]{
                 BackgroundView.SKIN_GRAPHITE, BackgroundView.SKIN_FOG,
                 BackgroundView.SKIN_PARTICLES, BackgroundView.SKIN_GRID,
                 BackgroundView.SKIN_AURORA, BackgroundView.SKIN_CUSTOM,
                 BackgroundView.SKIN_CUSTOM_PARTICLES
         };
+    }
+
+    private void showSkinDialog() {
+        final String[] labels = skinLabels();
+        final String[] values = skinValues();
         String current = prefs.getString("skin", BackgroundView.SKIN_GRAPHITE);
         String[] shown = new String[labels.length];
         for (int i = 0; i < labels.length; i++) {

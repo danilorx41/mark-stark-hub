@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 36 (versionCode 36)
+- Package: `com.danilo.starkgamehub` · Mark 37 (versionCode 37)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -357,3 +357,38 @@ or branding):
   automatic return, the GameHub loading screen, restricted-settings
   warnings, console mode, covers and the animated opening are
   unchanged.
+
+## Mark 37 — horizontal row layout and new settings
+
+- **Three home layouts**, switched in **⚙ Settings →
+  "Personalização"** (Personalization) with a drawn preview of each:
+  console folders, cover grid, and the new **Horizontal** row.
+  The choice applies immediately and is saved; existing users keep
+  the layout they already had (folders on → folders, off → grid).
+- **Horizontal row:** large covers in one sideways row. Dragging
+  with a finger scrolls and the centered card becomes the
+  selection (bigger, glowing outline, name large at the top);
+  tapping launches, long-press opens options. With a controller,
+  D-pad left/right and the left stick move the selection with
+  smooth scrolling that keeps it centered, **A** launches, **B**
+  goes back (folder → folders, filter → all games) and **X** opens
+  the game's options. Works in portrait and landscape, inside a
+  console folder and in All games / Favorites / Recents / search.
+- **Settings redesigned:** a discreet **⚙ gear** beside the round
+  menu button opens a dark tabbed screen — "Personalização"
+  (layout previews, background skins, show names), "Biblioteca"
+  (filter, hide emulators, add GameHub game/app/ROM folder, covers,
+  emulators), "Abertura" (automatic-launch state, a prominent
+  amber warning with the restricted-settings steps when
+  accessibility is off, automatic console return switch, launch
+  diagnostic) and "Sistema" (console/home mode switch showing the
+  real system state, all apps, version). Rounded cards, proper
+  switches, short texts; controller focus glows.
+- The round-button menu is now a dark rounded panel in the same
+  visual language, each option with an icon and a one-line
+  explanation, instead of the plain gray list.
+- Everything else stays: console folders with emulator install,
+  Dreamcast grouping, search/favorites/recents, near-instant
+  launch, automatic return, the GameHub loading screen,
+  restricted-settings warnings, console mode and the animated
+  opening.
