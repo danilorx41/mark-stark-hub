@@ -1797,7 +1797,7 @@ public class MainActivity extends Activity {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(14), 0, dp(8), 0);
         titles.addView(text("Configurações", 24, TEXT, true));
-        titles.addView(text("M.A.R.K · Mark 38", 12, MUTED, false));
+        titles.addView(text("M.A.R.K · Mark 40 — XL \u2018Shotgun\u2019", 12, MUTED, false));
         header.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView gear = text("\u2699", 24, MUTED, false);
@@ -2333,9 +2333,17 @@ public class MainActivity extends Activity {
             }
         }));
         int count = groupedRepresentatives().size();
-        body.addView(menuRow("\uD83C\uDFAE", "M.A.R.K · Mark 38",
+        body.addView(menuRow("\uD83C\uDFAE",
+                "M.A.R.K · Mark 40 — XL \u2018Shotgun\u2019",
                 gamesCountText(count) + " na biblioteca · "
                         + "20 sistemas no Android", "",
+                null));
+        // Mark 40: homenagem ao número — a XL "Shotgun" é a
+        // armadura de hipervelocidade da House Party Protocol.
+        body.addView(menuRow("\u26A1", "XL \u2018Shotgun\u2019",
+                "Homenagem à armadura de hipervelocidade da "
+                        + "House Party Protocol (Homem de Ferro 3): "
+                        + "rápida para entrar no jogo.", "",
                 null));
     }
 

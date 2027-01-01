@@ -461,3 +461,8 @@ or branding):
   search/favorites/recents, near-instant launch, automatic
   return, the GameHub loading screen, restricted-settings
   warnings, console mode and the animated opening.
+- A nod to the number: Mark 40 is the XL “Shotgun”, the
+  hyper-velocity armor from the House Party Protocol in
+  *Iron Man 3* — fitting for a hub built to get into the game
+  fast. The homage card lives in ⚙ Settings → “Sistema”
+  (System), under “Sobre” (About).
