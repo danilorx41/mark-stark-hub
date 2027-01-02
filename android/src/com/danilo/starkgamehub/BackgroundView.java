@@ -25,12 +25,24 @@ class BackgroundView extends View {
     static final String SKIN_PARTICLES = "particulas";
     static final String SKIN_GRID = "grade";
     static final String SKIN_AURORA = "aurora";
+    // Mark 41: skins de fábrica inspiradas nas cores das armaduras
+    // (só cores/brilho próprios, sem arte nem logo de terceiros).
+    static final String SKIN_IRON_616 = "homem_de_ferro_616";
+    static final String SKIN_SUPERIOR = "homem_de_ferro_superior";
     static final String SKIN_CUSTOM = "imagem";
     static final String SKIN_CUSTOM_PARTICLES = "imagem_particulas";
 
+    // Mark 41: três fontes de fundo, escolhidas na Personalização.
+    static final String BG_AMBIENT = "ambiente_fullhd";
+    static final String BG_FACTORY = "fabrica";
+    static final String BG_CUSTOM = "imagem_propria";
+
     private String skin = SKIN_GRAPHITE;
+    private String bgMode = BG_AMBIENT;
     private Bitmap customBitmap;
-    // Mark 40: capa da seleção, reduzida para virar fundo desfocado.
+    // Mark 41: capa da seleção em alta resolução (Full HD), sem
+    // reduzir para miniatura — o Mark 40 encolhia para 36px e o
+    // fundo ficava borrado ao esticar para a tela inteira.
     private Bitmap ambientBitmap;
     private boolean running = false;
     private long startTime = System.currentTimeMillis();
@@ -58,24 +70,16 @@ class BackgroundView extends View {
     }
 
     void setAmbient(Bitmap source) {
-        Bitmap next = null;
-        if (source != null && !source.isRecycled()
-                && source.getWidth() > 0 && source.getHeight() > 0) {
-            int w = 36;
-            int h = Math.max(12, Math.min(54, Math.round(
-                    36f * source.getHeight() / source.getWidth())));
-            try {
-                next = Bitmap.createScaledBitmap(source, w, h, true);
-            } catch (Exception ignored) {
-                next = null;
-            }
-        }
-        if (ambientBitmap != null && ambientBitmap != next
-                && !ambientBitmap.isRecycled()) {
-            ambientBitmap.recycle();
-        }
-        ambientBitmap = next;
-        invalidate();
+        // Guarda a capa em resolução cheia (quem chama decodifica
+        // com teto de ~1920px e cacheia); aqui só referencia.
+        ambientBitmap = (source != null && !source.isRecycled())
+                ? source : null;
+        if (BG_AMBIENT.equals(bgMode)) invalidate();
+    }
+
+    void setBgMode(String mode, String skin, Bitmap customBitmap) {
+        this.bgMode = mode == null ? BG_AMBIENT : mode;
+        setSkin(skin, customBitmap);
     }
 
     void setSkin(String skin, Bitmap customBitmap) {
@@ -87,9 +91,14 @@ class BackgroundView extends View {
     }
 
     private boolean isAnimated() {
+        if (BG_AMBIENT.equals(bgMode)) return false;
+        if (BG_CUSTOM.equals(bgMode)) {
+            return SKIN_CUSTOM_PARTICLES.equals(skin);
+        }
         return SKIN_FOG.equals(skin) || SKIN_PARTICLES.equals(skin)
                 || SKIN_GRID.equals(skin) || SKIN_AURORA.equals(skin)
-                || SKIN_CUSTOM_PARTICLES.equals(skin);
+                || SKIN_IRON_616.equals(skin)
+                || SKIN_SUPERIOR.equals(skin);
     }
 
     void setPaused(boolean paused) {
@@ -152,38 +161,51 @@ class BackgroundView extends View {
         canvas.drawRect(0, 0, w, h, paint);
         paint.setShader(null);
 
-        boolean custom = SKIN_CUSTOM.equals(skin) || SKIN_CUSTOM_PARTICLES.equals(skin);
-        if (!custom && ambientBitmap != null
+        boolean ambient = BG_AMBIENT.equals(bgMode);
+        boolean custom = BG_CUSTOM.equals(bgMode);
+        if (ambient && ambientBitmap != null
                 && !ambientBitmap.isRecycled()) {
-            // Arte da seleção bem escurecida atrás dos cartões:
-            // cara de console, sem competir com as capas.
+            // Mark 41: arte da seleção em alta resolução atrás dos
+            // cartões, nítida, só com véu escuro para leitura.
             paint.setFilterBitmap(true);
-            paint.setAlpha(118);
+            paint.setAlpha(185);
             drawBitmapCover(canvas, ambientBitmap, w, h);
             paint.setAlpha(255);
             paint.setFilterBitmap(false);
             paint.setShader(new LinearGradient(0, 0, 0, h,
-                    Color.argb(132, 7, 8, 11),
-                    Color.argb(205, 7, 8, 11),
+                    Color.argb(105, 7, 8, 11),
+                    Color.argb(195, 7, 8, 11),
                     Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
         }
         if (custom && customBitmap != null && !customBitmap.isRecycled()) {
+            paint.setFilterBitmap(true);
             drawBitmapCover(canvas, customBitmap, w, h);
+            paint.setFilterBitmap(false);
             // Véu escuro para o texto continuar legível
             paint.setColor(Color.argb(150, 8, 9, 11));
             canvas.drawRect(0, 0, w, h, paint);
         }
 
-        if (SKIN_FOG.equals(skin)) {
-            drawFog(canvas, w, h, t);
-        } else if (SKIN_PARTICLES.equals(skin) || SKIN_CUSTOM_PARTICLES.equals(skin)) {
-            drawParticles(canvas, w, h, t);
-        } else if (SKIN_GRID.equals(skin)) {
-            drawGrid(canvas, w, h, t);
-        } else if (SKIN_AURORA.equals(skin)) {
-            drawAurora(canvas, w, h, t);
+        if (!ambient) {
+            if (custom) {
+                if (SKIN_CUSTOM_PARTICLES.equals(skin)) {
+                    drawParticles(canvas, w, h, t);
+                }
+            } else if (SKIN_FOG.equals(skin)) {
+                drawFog(canvas, w, h, t);
+            } else if (SKIN_PARTICLES.equals(skin)) {
+                drawParticles(canvas, w, h, t);
+            } else if (SKIN_GRID.equals(skin)) {
+                drawGrid(canvas, w, h, t);
+            } else if (SKIN_AURORA.equals(skin)) {
+                drawAurora(canvas, w, h, t);
+            } else if (SKIN_IRON_616.equals(skin)) {
+                drawIron616(canvas, w, h, t);
+            } else if (SKIN_SUPERIOR.equals(skin)) {
+                drawSuperior(canvas, w, h, t);
+            }
         }
 
         // Vinheta suave nas bordas: o centro (jogos) fica em foco.
@@ -207,8 +229,67 @@ class BackgroundView extends View {
         int top = (bmp.getHeight() - sh) / 2;
         srcRect.set(left, top, left + sw, top + sh);
         dstRect.set(0, 0, w, h);
-        paint.setAlpha(255);
         canvas.drawBitmap(bmp, srcRect, dstRect, paint);
+    }
+
+    /** Vermelho profundo + dourado, brilho de reator discreto. */
+    private void drawIron616(Canvas canvas, int w, int h, float t) {
+        paint.setShader(new LinearGradient(0, 0, w, h,
+                Color.argb(235, 58, 8, 10), Color.argb(245, 16, 6, 8),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        // Faixas douradas diagonais, bem sutis.
+        paint.setStyle(Paint.Style.STROKE);
+        for (int i = 0; i < 3; i++) {
+            paint.setStrokeWidth(2f + i);
+            paint.setColor(Color.argb(46 - i * 10, 212, 160, 55));
+            float y = h * (0.72f + i * 0.09f);
+            canvas.drawLine(-w * 0.1f, y, w * 1.1f, y - h * 0.34f, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        drawReactorGlow(canvas, w * 0.5f, h * 0.34f,
+                Math.min(w, h) * 0.30f, t,
+                Color.argb(120, 190, 225, 255));
+    }
+
+    /** Prata/cromo + preto/grafite, luz fria premium e sombria. */
+    private void drawSuperior(Canvas canvas, int w, int h, float t) {
+        paint.setShader(new LinearGradient(0, 0, w, h,
+                Color.argb(240, 38, 42, 50), Color.argb(248, 8, 9, 12),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        // Linhas cromadas finas, como placas de armadura.
+        paint.setStyle(Paint.Style.STROKE);
+        for (int i = 0; i < 4; i++) {
+            paint.setStrokeWidth(1.5f);
+            paint.setColor(Color.argb(52 - i * 9, 205, 215, 228));
+            float y = h * (0.18f + i * 0.2f);
+            canvas.drawLine(0, y, w * 0.42f, y + h * 0.05f, paint);
+            canvas.drawLine(w * 0.58f, y + h * 0.05f, w, y, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        drawReactorGlow(canvas, w * 0.5f, h * 0.34f,
+                Math.min(w, h) * 0.28f, t,
+                Color.argb(105, 205, 230, 255));
+    }
+
+    /** Brilho circular pulsante, desenhado à mão. */
+    private void drawReactorGlow(Canvas canvas, float cx, float cy,
+                                 float r, float t, int core) {
+        float pulse = 0.88f + 0.12f * (float) Math.sin(t * 1.6f);
+        paint.setShader(new RadialGradient(cx, cy, r * pulse,
+                core, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+        canvas.drawCircle(cx, cy, r * pulse, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.5f);
+        paint.setColor(Color.argb(90, 220, 238, 255));
+        canvas.drawCircle(cx, cy, r * 0.34f * pulse, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.argb(150, 235, 248, 255));
+        canvas.drawCircle(cx, cy, r * 0.10f * pulse, paint);
     }
 
     private void drawFog(Canvas canvas, int w, int h, float t) {

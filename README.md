@@ -13,10 +13,10 @@ No ads, no account, no telemetry. Your data stays on your device.
 
 M.A.R.K started out as a game hub for the phone — originally called *Stark Game Hub* — and later gained a PC version. The idea is simple: instead of hunting for a game across emulators, launchers and the home screen, you open M.A.R.K, see the grid of cover art and tap the game. It launches. Directly.
 
-- 📱 **Android** (`android/`, Mark 40) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
+- 📱 **Android** (`android/`, Mark 41) — a native Java app with no external libraries. It brings together installed apps, emulator games for **20 systems** (PSP, PS Vita, PS2, PS1, 3DS, DS, GBA, GBC, GB, SNES, NES, N64, GameCube, Wii, Nintendo Switch, Mega Drive/Genesis, 32X, Master System, Saturn and Dreamcast) and PC games from GameHub.
 - 🖥️ **PC / Windows** (`pc/`, v1.4.0) — an Electron app with a proper Windows installer (recommended) and a portable build. It brings together Steam games, any `.exe`/shortcut and emulator games for **21 systems** — the same 20, plus **PS3** (via RPCS3).
 
-Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, Mark 33, Mark 34, Mark 35, Mark 36, Mark 37, Mark 38, Mark 39, Mark 40, …).
+Updates are named **Mark + number** (Mark 25, Mark 26, Mark 27, Mark 28, Mark 29, Mark 30, Mark 31, Mark 32, Mark 33, Mark 34, Mark 35, Mark 36, Mark 37, Mark 38, Mark 39, Mark 40, Mark 41, …).
 
 Both look the same: a dark gray theme, a cover art grid filling the screen, a **small round button in the bottom corner** that opens every setting, short menus and the same animated splash screen.
 
@@ -41,6 +41,7 @@ M.A.R.K was built in a single day, iterating version after version based on real
 
 ## Features — Android
 
+- **Full HD ambient background and armor skins (Mark 41):** the selected console/game cover behind the cards is now drawn sharp at high resolution (decoded on device with a ~1920px cap and cached) instead of the tiny blurred thumbnail from Mark 40. ⚙ Settings → "Personalização" → "Fundo" (Background) picks one of three sources: **"Ambiente Full HD"** (the selected cover, the default), **"Skin de fábrica"** (built-in skins: graphite, fog, particles, grid, dark aurora — plus two new armor-color skins, **"Homem de Ferro 616"** in deep red and gold with a discreet reactor glow, and **"Homem de Ferro Superior"** in silver/chrome and black with cold premium light; colors and glow only, no third-party art or logos, with a preview strip in settings) or **"Imagem própria"** (your own image from the phone, now kept up to 1920px). The choice applies at once and is remembered.
 - **Console look, cover-first (Mark 40):** console folder cards are now mosaics made from the real cover art already in your library (up to four games per console; Favorites/Recents use their own games), with only the short console name (PSP, PS2, 3DS, GBA…), a small game count and a tiny emulator check — no empty color blocks and no cut-off full names. Words got smaller everywhere (title, subtitle, card names, badges), and the selected console/game cover becomes a dark, blurred ambient background behind the cards, like a handheld console menu. Grid and horizontal row got the same treatment: covers first, smaller names. Landscape/portrait fitting and folders-only-with-games from Mark 39 stay.
 
 > **A nod to the number:** Mark 40 is the **XL “Shotgun”**, the hyper-velocity armor from the House Party Protocol in *Iron Man 3* — fitting for a hub built to get into the game fast. The homage lives in the app under ⚙ Settings → “Sistema” (System).

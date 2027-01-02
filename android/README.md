@@ -2,7 +2,7 @@
 
 Native Android app (Java, no external libraries) for M.A.R.K — Stark Hub.
 
-- Package: `com.danilo.starkgamehub` · Mark 40 (versionCode 40)
+- Package: `com.danilo.starkgamehub` · Mark 41 (versionCode 41)
 - minSdk 26 (Android 8) · targetSdk 34 (Android 14)
 
 See the [main README](../README.md) for features, how GameHub automatic
@@ -466,3 +466,29 @@ or branding):
   *Iron Man 3* — fitting for a hub built to get into the game
   fast. The homage card lives in ⚙ Settings → “Sistema”
   (System), under “Sobre” (About).
+
+## Mark 41 — Full HD ambient background and armor skins
+
+- The ambient background is no longer a 36px thumbnail stretched
+  over the screen: the selected console/game cover is decoded at
+  high resolution (capped at ~1920px on the longest side, small
+  on-device cache) and drawn sharp behind the cards with a dark
+  veil for readability.
+- ⚙ Settings → "Personalização" → "Fundo" (Background) chooses
+  the background source: **"Ambiente Full HD"** (selected cover,
+  default), **"Skin de fábrica"** (built-in skins) or
+  **"Imagem própria"** (your own/third-party image from the
+  phone, kept up to 1920px). Applies immediately, remembered.
+- Two new built-in skins, colors and hand-drawn glow only (no
+  third-party art or logos), each with a preview strip:
+  **"Homem de Ferro 616"** — deep red and gold with a discreet
+  blue-white reactor glow on a dark elegant base; and
+  **"Homem de Ferro Superior"** — silver/chrome and black/graphite
+  with cold luminous details, premium and dark.
+- Everything else stays: Mark 40 cover mosaics and smaller words,
+  Mark 39 landscape fitting and folders-only-with-games, layouts,
+  controller support, emulator install, Dreamcast grouping,
+  search/favorites/recents, near-instant launch, automatic return,
+  the GameHub loading screen, restricted-settings warnings,
+  console mode, the animated opening and the Mark 40 XL
+  "Shotgun" homage card.

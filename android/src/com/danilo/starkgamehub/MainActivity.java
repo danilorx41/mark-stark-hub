@@ -255,6 +255,9 @@ public class MainActivity extends Activity {
     // Mark 40: capa da seleção vira fundo ambiente desfocado.
     private Bitmap ambientCoverBitmap;
     private String ambientCoverPath;
+    // Mark 41: cache pequeno das capas em alta resolução do fundo.
+    private final java.util.LinkedHashMap<String, Bitmap> ambientCache =
+            new java.util.LinkedHashMap<String, Bitmap>();
     private GridView hubGrid;
     private int hubColumns = 3;
     private LinearLayout hubSearchBar;
@@ -1098,7 +1101,7 @@ public class MainActivity extends Activity {
                 backgroundBitmap = BitmapFactory.decodeFile(bgPath);
             }
         }
-        backgroundView.setSkin(skin, backgroundBitmap);
+        backgroundView.setBgMode(bgMode(), skin, backgroundBitmap);
         backgroundView.setAmbient(ambientCoverBitmap);
         root.addView(backgroundView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1152,7 +1155,79 @@ public class MainActivity extends Activity {
         if (hubClock != null) hubClock.setText(clockText());
     }
 
-    /** Mark 40: fundo ambiente = capa já existente na biblioteca. */
+    /** Mark 41: fonte do fundo escolhida na Personalização. */
+    private String bgMode() {
+        String mode = prefs.getString("bg_mode", null);
+        if (mode == null) {
+            // Padrão: Ambiente Full HD (comportamento do Mark 40,
+            // agora nítido). Quem já usava imagem própria mantém.
+            String skin = prefs.getString("skin",
+                    BackgroundView.SKIN_GRAPHITE);
+            mode = (BackgroundView.SKIN_CUSTOM.equals(skin)
+                    || BackgroundView.SKIN_CUSTOM_PARTICLES.equals(skin))
+                    ? BackgroundView.BG_CUSTOM
+                    : BackgroundView.BG_AMBIENT;
+        }
+        return mode;
+    }
+
+    private void applyBackground() {
+        if (backgroundView != null) {
+            backgroundView.setBgMode(bgMode(),
+                    prefs.getString("skin", BackgroundView.SKIN_GRAPHITE),
+                    backgroundBitmap);
+            backgroundView.setAmbient(ambientCoverBitmap);
+        }
+    }
+
+    /** Decodifica a capa em alta resolução (teto ~1920px). */
+    private Bitmap ambientBitmapFor(String path) {
+        Bitmap cached = ambientCache.get(path);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Bitmap bmp = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            int sample = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight)
+                    / (sample * 2) >= 1920) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            bmp = BitmapFactory.decodeFile(path, opts);
+            if (bmp != null) {
+                int largest = Math.max(bmp.getWidth(), bmp.getHeight());
+                if (largest > 1920) {
+                    float scale = 1920f / largest;
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp,
+                            Math.max(1, Math.round(bmp.getWidth() * scale)),
+                            Math.max(1, Math.round(bmp.getHeight() * scale)),
+                            true);
+                    if (scaled != bmp) bmp.recycle();
+                    bmp = scaled;
+                }
+            }
+        } catch (Exception ignored) {
+            bmp = null;
+        }
+        if (bmp != null) {
+            ambientCache.put(path, bmp);
+            while (ambientCache.size() > 6) {
+                String eldest = ambientCache.keySet().iterator().next();
+                if (eldest.equals(path)) break;
+                Bitmap old = ambientCache.remove(eldest);
+                if (old != null && old != ambientCoverBitmap
+                        && !old.isRecycled()) {
+                    old.recycle();
+                }
+            }
+        }
+        return bmp;
+    }
+
+    /** Mark 41: fundo ambiente Full HD = capa da biblioteca. */
     private void setAmbientCover(Item item) {
         String path = item == null ? null : item.coverPath;
         if (path == null || path.isEmpty()) {
@@ -1166,7 +1241,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (path.equals(ambientCoverPath)) return;
-        Bitmap cover = coverBitmap(item);
+        Bitmap cover = ambientBitmapFor(path);
         ambientCoverPath = cover == null ? null : path;
         ambientCoverBitmap = cover;
         if (backgroundView != null) {
@@ -1797,7 +1872,7 @@ public class MainActivity extends Activity {
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(14), 0, dp(8), 0);
         titles.addView(text("Configurações", 24, TEXT, true));
-        titles.addView(text("M.A.R.K · Mark 40 — XL \u2018Shotgun\u2019", 12, MUTED, false));
+        titles.addView(text("M.A.R.K · Mark 41", 12, MUTED, false));
         header.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView gear = text("\u2699", 24, MUTED, false);
@@ -2119,37 +2194,96 @@ public class MainActivity extends Activity {
         body.addView(cards);
 
         body.addView(settingsSection("FUNDO"));
-        String currentSkin = prefs.getString("skin",
-                BackgroundView.SKIN_GRAPHITE);
-        String[] skinLabels = skinLabels();
-        String[] skinValues = skinValues();
-        for (int i = 0; i < skinLabels.length; i++) {
-            final String value = skinValues[i];
-            final String label = skinLabels[i];
-            boolean selected = value.equals(currentSkin);
-            body.addView(menuRow("\uD83C\uDFA8", label,
-                    value.equals(BackgroundView.SKIN_CUSTOM)
-                            || value.equals(
-                                    BackgroundView.SKIN_CUSTOM_PARTICLES)
-                            ? "Escolher uma imagem do celular"
-                            : "Skin do fundo da tela principal",
-                    selected ? "\u2713" : "",
+        // Mark 41: três fontes de fundo — Ambiente Full HD (capa
+        // da seleção, nítida), skin de fábrica ou imagem própria.
+        final String mode = bgMode();
+        String[][] bgOptions = {
+                {BackgroundView.BG_AMBIENT, "Ambiente Full HD",
+                        "Capa do console/jogo selecionado, em alta "
+                                + "resolução atrás dos cartões"},
+                {BackgroundView.BG_FACTORY, "Skin de fábrica",
+                        "Grafite, névoa, partículas, grade ou aurora"},
+                {BackgroundView.BG_CUSTOM, "Imagem própria",
+                        "Uma imagem sua ou de terceiros, do celular"}
+        };
+        for (String[] option : bgOptions) {
+            final String value = option[0];
+            body.addView(menuRow("\uD83C\uDFA8", option[1], option[2],
+                    value.equals(mode) ? "\u2713" : "",
                     new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    boolean custom = BackgroundView.SKIN_CUSTOM.equals(value)
-                            || BackgroundView.SKIN_CUSTOM_PARTICLES
-                                    .equals(value);
-                    prefs.edit().putString("skin", value).apply();
-                    if (custom) {
+                    prefs.edit().putString("bg_mode", value).apply();
+                    if (BackgroundView.BG_CUSTOM.equals(value)
+                            && (backgroundBitmap == null)) {
+                        String skin = prefs.getString("skin",
+                                BackgroundView.SKIN_GRAPHITE);
+                        if (!BackgroundView.SKIN_CUSTOM.equals(skin)
+                                && !BackgroundView.SKIN_CUSTOM_PARTICLES
+                                        .equals(skin)) {
+                            prefs.edit().putString("skin",
+                                    BackgroundView.SKIN_CUSTOM).apply();
+                        }
                         pickImage(REQ_BACKGROUND);
                     } else {
-                        if (backgroundView != null) {
-                            backgroundView.setSkin(value, backgroundBitmap);
-                        }
+                        applyBackground();
                         showSettingsScreen("Personalização");
                     }
                 }
             }));
+        }
+        if (BackgroundView.BG_FACTORY.equals(mode)
+                || BackgroundView.BG_CUSTOM.equals(mode)) {
+            String currentSkin = prefs.getString("skin",
+                    BackgroundView.SKIN_GRAPHITE);
+            String[] skinLabels = skinLabels();
+            String[] skinValues = skinValues();
+            for (int i = 0; i < skinLabels.length; i++) {
+                final String value = skinValues[i];
+                boolean custom = BackgroundView.SKIN_CUSTOM.equals(value)
+                        || BackgroundView.SKIN_CUSTOM_PARTICLES.equals(value);
+                if (custom != BackgroundView.BG_CUSTOM.equals(mode)) {
+                    continue;
+                }
+                body.addView(menuRow("\u2728", skinLabels[i],
+                        custom ? "Escolher/trocar a imagem do celular"
+                                : BackgroundView.SKIN_IRON_616.equals(value)
+                                        ? "Vermelho profundo e dourado, "
+                                                + "brilho de reator"
+                                : BackgroundView.SKIN_SUPERIOR.equals(value)
+                                        ? "Prata e preto, luz fria "
+                                                + "premium e sombria"
+                                        : "Skin de fábrica do fundo",
+                        value.equals(currentSkin) ? "\u2713" : "",
+                        new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        prefs.edit().putString("skin", value).apply();
+                        if (custom) {
+                            pickImage(REQ_BACKGROUND);
+                        } else {
+                            applyBackground();
+                            showSettingsScreen("Personalização");
+                        }
+                    }
+                }));
+                if (BackgroundView.SKIN_IRON_616.equals(value)
+                        || BackgroundView.SKIN_SUPERIOR.equals(value)) {
+                    View preview = new View(this);
+                    boolean iron = BackgroundView.SKIN_IRON_616
+                            .equals(value);
+                    preview.setBackground(gradient(
+                            iron ? Color.rgb(112, 18, 22)
+                                    : Color.rgb(74, 82, 96),
+                            iron ? Color.rgb(28, 8, 10)
+                                    : Color.rgb(10, 11, 15), 14));
+                    LinearLayout.LayoutParams plp =
+                            new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    dp(44));
+                    plp.setMargins(dp(14), 0, dp(14), dp(10));
+                    preview.setLayoutParams(plp);
+                    body.addView(preview);
+                }
+            }
         }
 
         body.addView(settingsSection("CAPAS"));
@@ -7608,6 +7742,7 @@ public class MainActivity extends Activity {
         return new String[]{
                 "Grafite", "Névoa (animada)", "Partículas (animada)",
                 "Grade (animada)", "Aurora escura (animada)",
+                "Homem de Ferro 616", "Homem de Ferro Superior",
                 "Imagem própria", "Imagem própria + partículas"
         };
     }
@@ -7616,7 +7751,10 @@ public class MainActivity extends Activity {
         return new String[]{
                 BackgroundView.SKIN_GRAPHITE, BackgroundView.SKIN_FOG,
                 BackgroundView.SKIN_PARTICLES, BackgroundView.SKIN_GRID,
-                BackgroundView.SKIN_AURORA, BackgroundView.SKIN_CUSTOM,
+                BackgroundView.SKIN_AURORA,
+                BackgroundView.SKIN_IRON_616,
+                BackgroundView.SKIN_SUPERIOR,
+                BackgroundView.SKIN_CUSTOM,
                 BackgroundView.SKIN_CUSTOM_PARTICLES
         };
     }
@@ -7637,11 +7775,15 @@ public class MainActivity extends Activity {
                         String skin = values[which];
                         boolean custom = BackgroundView.SKIN_CUSTOM.equals(skin)
                                 || BackgroundView.SKIN_CUSTOM_PARTICLES.equals(skin);
-                        prefs.edit().putString("skin", skin).apply();
+                        prefs.edit().putString("skin", skin)
+                                .putString("bg_mode", custom
+                                        ? BackgroundView.BG_CUSTOM
+                                        : BackgroundView.BG_FACTORY)
+                                .apply();
                         if (custom) {
                             pickImage(REQ_BACKGROUND);
-                        } else if (backgroundView != null) {
-                            backgroundView.setSkin(skin, backgroundBitmap);
+                        } else {
+                            applyBackground();
                         }
                     }
                 })
@@ -7729,14 +7871,10 @@ public class MainActivity extends Activity {
                 // Cancelou a imagem: mantém a skin anterior se não há imagem salva.
                 String bgPath = prefs.getString("skin_image", "");
                 if (bgPath == null || bgPath.isEmpty()) {
-                    prefs.edit().putString("skin", BackgroundView.SKIN_GRAPHITE).apply();
-                    if (backgroundView != null) {
-                        backgroundView.setSkin(BackgroundView.SKIN_GRAPHITE, null);
-                    }
-                } else if (backgroundView != null) {
-                    backgroundView.setSkin(
-                            prefs.getString("skin", BackgroundView.SKIN_CUSTOM), backgroundBitmap);
+                    prefs.edit().putString("bg_mode",
+                            BackgroundView.BG_AMBIENT).apply();
                 }
+                applyBackground();
             }
             return;
         }
@@ -7762,12 +7900,14 @@ public class MainActivity extends Activity {
                 }
             }
         } else if (requestCode == REQ_BACKGROUND) {
-            String path = copyImageInternal(uri, "background.png", 1600);
+            String path = copyImageInternal(uri, "background.png", 1920);
             if (path != null) {
                 prefs.edit().putString("skin_image", path).apply();
                 backgroundBitmap = BitmapFactory.decodeFile(path);
-                String skin = prefs.getString("skin", BackgroundView.SKIN_CUSTOM);
-                if (backgroundView != null) backgroundView.setSkin(skin, backgroundBitmap);
+                prefs.edit().putString("bg_mode",
+                        BackgroundView.BG_CUSTOM).apply();
+                applyBackground();
+                showSettingsScreen("Personalização");
                 toast("Fundo atualizado, senhor Stark.");
             } else {
                 toast("Não consegui usar essa imagem.");
